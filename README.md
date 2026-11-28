@@ -108,7 +108,7 @@ Failed sub-agents are classified using `typesafe/jev-1.14` through OpenRouter's
 with the configured OpenRouter key and `base_url="https://openrouter.ai/api"`.
 Its `classify_error()` method calls `ainvoke()` with state and a `Choice` question,
 then reads `response.choices["error_category"].probabilities` for all four scores.
-The model is hardcoded in `error_correction_sub_agent.py`.
+The model is hardcoded in [`error_correction_sub_agent.py`](src/research/workflows/main_workflow/error_correction_agent/error_correction_sub_agent.py).
 The four categories are `model`, `infrastructure`, `tool`, and `structured_output`.
 The error-correction agent logs the category with the highest probability and its
 confidence. For a `model` error, `start_fix()` rebuilds the failed sub-agent with
