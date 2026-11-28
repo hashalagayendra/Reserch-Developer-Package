@@ -14,9 +14,7 @@ from research.workflows.main_workflow.schemas import (
     CheckpointDetails,
 )
 from research.workflows.main_workflow.workflow_logger import WorkflowLogger
-from research.workflows.main_workflow.utility.accumulated_context_formatter import (
-    format_accumulated_context_from_checkpoints,
-)
+from research.workflows.main_workflow.utility.accumulated_context_formatter import format_accumulated_context_from_checkpoints
 
 
 async def run_single_agent(

@@ -1,7 +1,7 @@
 """
 Error Correction Sub-Agent for Main Workflow.
 
-Classifies sub-agent failures with Jev and retries model errors with a fallback model.
+Classifies sub-agent failures with Jev and prepares a replacement for model errors.
 """
 
 import logging
@@ -14,10 +14,8 @@ from pydantic import BaseModel, Field, SecretStr
 from research.workflows.main_workflow.schemas import (
     ExecutableSubAgent,
     CheckpointDetails,
-    SubAgentExecutionResult,
 )
 from research.workflows.main_workflow.utility.create_single_agent import create_single_agent
-from research.workflows.main_workflow.utility.layer_execution_engine import run_single_agent
 
 
 MODEL_ERROR_FALLBACK = "openai/gpt-4.1-mini"
@@ -121,14 +119,26 @@ class ErrorCorrectionSubAgent:
         layer_number: Optional[int] = None,
         default_model_name: Optional[str] = None,
         error: Optional[Any] = None
-    ) -> Optional[Union[Dict[str, Any], SubAgentExecutionResult]]:
-        """Classify the exception and return the fallback result when a retry runs."""
-        def field(name, default=None):
-            return agent.get(name, default) if isinstance(agent, dict) else getattr(agent, name, default)
+    ) -> Optional[Union[Dict[str, Any], ExecutableSubAgent]]:
+        """Classify the exception and return an unrun replacement for a model error."""
+        if isinstance(agent, dict):
+            agent_name = agent.get("name", "SubAgent")
+            agent_task = agent.get("task", "")
+            agent_model = agent.get("model_name")
+            agent_system_prompt = agent.get("system_prompt", "")
+            agent_tools = agent.get("tools")
+            agent_llm = agent.get("llm")
+            agent_response_format = agent.get("response_format")
+        else:
+            agent_name = getattr(agent, "name", "SubAgent")
+            agent_task = getattr(agent, "task", "")
+            agent_model = getattr(agent, "model_name", None)
+            agent_system_prompt = getattr(agent, "system_prompt", "")
+            agent_tools = getattr(agent, "tools", None)
+            agent_llm = getattr(agent, "llm", None)
+            agent_response_format = getattr(agent, "response_format", None)
 
-        agent_name = field("name", "SubAgent")
-        agent_task = field("task", "")
-        agent_model = field("model_name") or default_model_name
+        agent_model = agent_model or default_model_name
 
         print("--- [Error Correction Agent] ---")
         print(f"Agent Name: {agent_name}")
@@ -157,35 +167,33 @@ class ErrorCorrectionSubAgent:
 
         print(f"Error Classification for {agent_name} (Layer {layer_number}): "
               f"{classification.category} (confidence {classification.confidence:.1%})")
-        if classification.category != "model" or agent_model == MODEL_ERROR_FALLBACK:
-            return classification.model_dump()
+        if classification.category == "model":
+            agent_temperature = getattr(agent_llm, "temperature", None)
+            api_key = getattr(agent_llm, "openrouter_api_key", None) or self.api_key
+            if isinstance(api_key, SecretStr):
+                api_key = api_key.get_secret_value()
 
-        original_llm = field("llm")
-        api_key = getattr(original_llm, "openrouter_api_key", None) or self.api_key
-        if isinstance(api_key, SecretStr):
-            api_key = api_key.get_secret_value()
+            try:
+                return create_single_agent(
+                    model_name=MODEL_ERROR_FALLBACK,
+                    system_prompt=agent_system_prompt,
+                    task=agent_task,
+                    name=agent_name,
+                    tools=agent_tools,
+                    temperature=agent_temperature,
+                    api_key=api_key,
+                    response_format=agent_response_format,
+                )
+            except Exception as exc:
+                logging.getLogger(__name__).warning(
+                    "Could not build fallback agent for %s in layer %s (%s)",
+                    agent_name, layer_number, type(exc).__name__,
+                )
+        elif classification.category == "infrastructure":
+            pass
+        elif classification.category == "tool":
+            pass
+        elif classification.category == "structured_output":
+            pass
 
-        try:
-            fallback_agent = create_single_agent(
-                model_name=MODEL_ERROR_FALLBACK,
-                system_prompt=field("system_prompt", ""),
-                task=agent_task,
-                name=agent_name,
-                tools=field("tools"),
-                temperature=getattr(original_llm, "temperature", None),
-                api_key=api_key,
-                response_format=field("response_format"),
-            )
-        except Exception as exc:
-            logging.getLogger(__name__).warning(
-                "Could not build fallback agent for %s in layer %s (%s)",
-                agent_name, layer_number, type(exc).__name__,
-            )
-            return classification.model_dump()
-
-        # Run one replacement attempt without passing an error-correction handler.
-        return await run_single_agent(
-            agent=fallback_agent,
-            checkpoints=checkpoints,
-            layer_number=layer_number,
-        )
+        return classification.model_dump()

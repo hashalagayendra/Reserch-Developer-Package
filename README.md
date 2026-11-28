@@ -111,11 +111,11 @@ then reads `response.choices["error_category"].probabilities` for all four score
 The model is hardcoded in [`error_correction_sub_agent.py`](src/research/workflows/main_workflow/error_correction_agent/error_correction_sub_agent.py).
 The four categories are `model`, `infrastructure`, `tool`, and `structured_output`.
 The error-correction agent logs the category with the highest probability and its
-confidence. For a `model` error, `start_fix()` rebuilds the failed sub-agent with
-`openai/gpt-4.1-mini` and runs it once with the same task, tools, prior-layer
-context, and response schema. It returns the retry's execution result to the
-workflow. When no retry runs, it returns the classification and the workflow
-records the original error. If classification fails, `start_fix()` returns `None`.
+confidence. For a `model` error, `start_fix()` creates and returns a replacement
+using `openai/gpt-4.1-mini` with the original task, system prompt, tools, and
+response schema. The workflow records the original failure and leaves the
+replacement idle. For other error categories, `start_fix()` returns the
+classification. If classification fails, it returns `None`.
 
 ## Publishing to PyPI
 
