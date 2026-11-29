@@ -5,11 +5,10 @@ Classifies sub-agent failures with Jev and prepares a replacement for model erro
 """
 
 import logging
-from typing import Optional, List, Any, Dict, Union
+from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 from langchain.agents import create_agent
-from langchain_typesafe import Choice, TypeSafeClassifier
 from langchain_openrouter import ChatOpenRouter
-from typing import Annotated, Literal
+from langchain_typesafe import Choice, TypeSafeClassifier
 from pydantic import BaseModel, Field, SecretStr
 from research.workflows.main_workflow.schemas import (
     ExecutableSubAgent,
@@ -17,8 +16,6 @@ from research.workflows.main_workflow.schemas import (
 )
 from research.workflows.main_workflow.utility.create_single_agent import create_single_agent
 
-
-MODEL_ERROR_FALLBACK = "openai/gpt-4.1-mini"
 
 ERROR_CATEGORIES = {
     "model": "Model unavailability, context limits, refusals, or generation/reasoning failures; "
@@ -65,7 +62,7 @@ class ErrorCorrectionSubAgent:
         llm = ChatOpenRouter(
             model=self.model_name or "deepseek/deepseek-v4-flash",
             temperature=self.temperature,
-            api_key=self.api_key
+            api_key=self.api_key,
         )
 
         system_prompt = (
@@ -78,7 +75,7 @@ class ErrorCorrectionSubAgent:
             model=llm,
             tools=[],
             system_prompt=system_prompt,
-            name="ErrorCorrectionAgent"
+            name="ErrorCorrectionAgent",
         )
 
     async def classify_error(self, state: Dict[str, Any]) -> ErrorClassification:
@@ -168,14 +165,20 @@ class ErrorCorrectionSubAgent:
         print(f"Error Classification for {agent_name} (Layer {layer_number}): "
               f"{classification.category} (confidence {classification.confidence:.1%})")
         if classification.category == "model":
+            fallback_model = "openai/gpt-4.1-mini"
+            if agent_model == fallback_model:
+                return classification.model_dump()
+
             agent_temperature = getattr(agent_llm, "temperature", None)
+            if agent_temperature is None:
+                agent_temperature = 0.2
             api_key = getattr(agent_llm, "openrouter_api_key", None) or self.api_key
             if isinstance(api_key, SecretStr):
                 api_key = api_key.get_secret_value()
 
             try:
                 return create_single_agent(
-                    model_name=MODEL_ERROR_FALLBACK,
+                    model_name=fallback_model,
                     system_prompt=agent_system_prompt,
                     task=agent_task,
                     name=agent_name,
@@ -186,14 +189,8 @@ class ErrorCorrectionSubAgent:
                 )
             except Exception as exc:
                 logging.getLogger(__name__).warning(
-                    "Could not build fallback agent for %s in layer %s (%s)",
-                    agent_name, layer_number, type(exc).__name__,
+                    "Could not build a replacement agent for %s in layer %s with model %s (%s)",
+                    agent_name, layer_number, fallback_model, type(exc).__name__,
                 )
-        elif classification.category == "infrastructure":
-            pass
-        elif classification.category == "tool":
-            pass
-        elif classification.category == "structured_output":
-            pass
 
         return classification.model_dump()

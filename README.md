@@ -110,12 +110,15 @@ Its `classify_error()` method calls `ainvoke()` with state and a `Choice` questi
 then reads `response.choices["error_category"].probabilities` for all four scores.
 The model is hardcoded in [`error_correction_sub_agent.py`](src/research/workflows/main_workflow/error_correction_agent/error_correction_sub_agent.py).
 The four categories are `model`, `infrastructure`, `tool`, and `structured_output`.
-The error-correction agent logs the category with the highest probability and its
-confidence. For a `model` error, `start_fix()` creates and returns a replacement
-using `openai/gpt-4.1-mini` with the original task, system prompt, tools, and
-response schema. The workflow records the original failure and leaves the
-replacement idle. For other error categories, `start_fix()` returns the
-classification. If classification fails, it returns `None`.
+`ErrorCorrectionSubAgent` also creates `ErrorCorrectionAgent` during initialization
+and leaves it idle. `start_fix()` logs the category with the highest probability
+and its confidence. For a `model` error, `start_fix()` tries to create a replacement
+directly with `openai/gpt-4.1-mini`. The replacement keeps the original task,
+system prompt, tools, and response schema. It uses a temperature of `0.2` when
+the original temperature is unavailable. The workflow records the original
+failure and leaves the replacement idle. `start_fix()` returns the classification
+for other error categories, when the fallback was already the failed model, or
+when replacement creation fails. If classification fails, it returns `None`.
 
 ## Publishing to PyPI
 
