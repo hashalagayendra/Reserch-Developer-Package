@@ -1,7 +1,7 @@
 """
 Error Correction Sub-Agent for Main Workflow.
 
-Classifies sub-agent failures with Jev and prepares a replacement for model errors.
+Classifies sub-agent failures with Jev and retries model errors with a replacement.
 """
 
 import logging
@@ -13,8 +13,10 @@ from pydantic import BaseModel, Field, SecretStr
 from research.workflows.main_workflow.schemas import (
     ExecutableSubAgent,
     CheckpointDetails,
+    SubAgentExecutionResult,
 )
 from research.workflows.main_workflow.utility.create_single_agent import create_single_agent
+from research.workflows.main_workflow.utility.layer_execution_engine import run_single_agent
 
 
 ERROR_CATEGORIES = {
@@ -116,8 +118,8 @@ class ErrorCorrectionSubAgent:
         layer_number: Optional[int] = None,
         default_model_name: Optional[str] = None,
         error: Optional[Any] = None
-    ) -> Optional[Union[Dict[str, Any], ExecutableSubAgent]]:
-        """Classify the exception and return an unrun replacement for a model error."""
+    ) -> Optional[Union[Dict[str, Any], SubAgentExecutionResult]]:
+        """Classify the exception and retry a model error once with a replacement."""
         if isinstance(agent, dict):
             agent_name = agent.get("name", "SubAgent")
             agent_task = agent.get("task", "")
@@ -177,7 +179,7 @@ class ErrorCorrectionSubAgent:
                 api_key = api_key.get_secret_value()
 
             try:
-                return create_single_agent(
+                replacement_agent = create_single_agent(
                     model_name=fallback_model,
                     system_prompt=agent_system_prompt,
                     task=agent_task,
@@ -191,6 +193,14 @@ class ErrorCorrectionSubAgent:
                 logging.getLogger(__name__).warning(
                     "Could not build a replacement agent for %s in layer %s with model %s (%s)",
                     agent_name, layer_number, fallback_model, type(exc).__name__,
+                )
+            else:
+                return await run_single_agent(
+                    agent=replacement_agent,
+                    checkpoints=checkpoints,
+                    layer_number=layer_number,
+                    default_model_name=default_model_name,
+                    error_correction_agent=None,
                 )
 
         return classification.model_dump()
