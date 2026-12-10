@@ -126,7 +126,7 @@ class ErrorCorrectionSubAgent:
         print(f"Error Classification for {agent_name} (Layer {layer_number}): "
               f"{category} (confidence {classification['confidence']:.1%})")
         if category == "model":
-            fallback_model = "openai/gpt-4.1-mini"
+            fallback_model = "deepseek/deepseek-v4-flash"
             retry_agent = agent
             try:
                 agent_temperature = getattr(agent_llm, "temperature", None)

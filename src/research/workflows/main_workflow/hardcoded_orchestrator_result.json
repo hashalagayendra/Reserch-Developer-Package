@@ -1,0 +1,20 @@
+{
+  "structured_response": {
+    "layers": [
+      {
+        "layer_number": 1,
+        "sub_agents": [
+          {
+            "name": "DraftAgent",
+            "system_prompt": "Write a short, clear response.",
+            "task": "Explain to a junior developer how an API client should handle a temporary network timeout. Compare retrying immediately with using exponential backoff, and give one example of an operation that is safe to retry and one that could cause duplicate side effects. Keep the answer under 200 words.",
+            "model_name": "test/fake-model",
+            "tools": [],
+            "mcp_tool_names": []
+          }
+        ]
+      }
+    ]
+  },
+  "messages": []
+}

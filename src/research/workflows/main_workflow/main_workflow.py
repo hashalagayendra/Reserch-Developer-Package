@@ -5,6 +5,7 @@ layer run in parallel; checkpoints carry their results into subsequent layers.
 """
 
 import json
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
 from langchain_core.tools import BaseTool, StructuredTool
@@ -174,7 +175,7 @@ class MainWorkFlow:
         return prompt
 
     async def _plan_task(self, task: str) -> Any:
-        """Ask the planner for a layer configuration and record its response."""
+        """Load the fixed layer configuration and record it in planning history."""
         WorkflowLogger.log_orchestrator_start(task)
         user_message = f"User Task: {task}"
         self.main_orchestrator_memory_store.append({
@@ -182,9 +183,16 @@ class MainWorkFlow:
             "content": user_message,
         })
 
-        orchestrator_result = await self.orchestrator_agent.ainvoke({
-            "messages": [("user", user_message)]
-        })
+        # orchestrator_result = await self.orchestrator_agent.ainvoke({
+        #     "messages": [("user", user_message)]
+        # })
+        
+        # ----------------------------------------------
+        plan_path = Path(__file__).with_name("hardcoded_orchestrator_result.json")
+        with plan_path.open(encoding="utf-8") as plan_file:
+            orchestrator_result = json.load(plan_file)
+            
+            # ----------------------------------------
         plan = await self._extract_plan(orchestrator_result)
         WorkflowLogger.log_orchestrator_result(
             task=task,
