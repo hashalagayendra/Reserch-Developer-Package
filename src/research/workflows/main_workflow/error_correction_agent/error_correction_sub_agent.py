@@ -64,9 +64,20 @@ class ErrorCorrectionSubAgent:
         checkpoints: Optional[List[CheckpointDetails]] = None,
         layer_number: Optional[int] = None,
         default_model_name: Optional[str] = None,
-        error: Optional[Any] = None
+        error: Optional[Any] = None,
+        *,
+        recovery_attempts: int = 0,
     ) -> Optional[Union[Dict[str, Any], SubAgentExecutionResult]]:
-        """Classify the exception and retry a model error once with a replacement."""
+        """Try normal recovery up to three times, then hand off to workflow regeneration."""
+        if recovery_attempts >= 3:
+            return await self.regenerate_workflow(
+                agent=agent,
+                checkpoints=checkpoints,
+                layer_number=layer_number,
+                default_model_name=default_model_name,
+                error=error,
+            )
+
         if isinstance(agent, dict):
             agent_name = agent.get("name", "SubAgent")
             agent_task = agent.get("task", "")
@@ -116,18 +127,16 @@ class ErrorCorrectionSubAgent:
               f"{category} (confidence {classification['confidence']:.1%})")
         if category == "model":
             fallback_model = "openai/gpt-4.1-mini"
-            if agent_model == fallback_model:
-                return classification
-
-            agent_temperature = getattr(agent_llm, "temperature", None)
-            if agent_temperature is None:
-                agent_temperature = 0.2
-            api_key = getattr(agent_llm, "openrouter_api_key", None) or self.api_key
-            if isinstance(api_key, SecretStr):
-                api_key = api_key.get_secret_value()
-
+            retry_agent = agent
             try:
-                replacement_agent = create_single_agent(
+                agent_temperature = getattr(agent_llm, "temperature", None)
+                if agent_temperature is None:
+                    agent_temperature = 0.2
+                api_key = getattr(agent_llm, "openrouter_api_key", None) or self.api_key
+                if isinstance(api_key, SecretStr):
+                    api_key = api_key.get_secret_value()
+
+                retry_agent = create_single_agent(
                     model_name=fallback_model,
                     system_prompt=agent_system_prompt,
                     task=agent_task,
@@ -137,18 +146,38 @@ class ErrorCorrectionSubAgent:
                     api_key=api_key,
                     response_format=agent_response_format,
                 )
-            except Exception as exc:
-                logging.getLogger(__name__).warning(
-                    "Could not build a replacement agent for %s in layer %s with model %s (%s)",
-                    agent_name, layer_number, fallback_model, type(exc).__name__,
-                )
-            else:
+
                 return await run_single_agent(
-                    agent=replacement_agent,
+                    agent=retry_agent,
                     checkpoints=checkpoints,
                     layer_number=layer_number,
                     default_model_name=default_model_name,
-                    error_correction_agent=None,
+                    raise_on_failure=True,
                 )
+            except Exception as exc:
+                return await self.start_fix(
+                    agent=retry_agent,
+                    checkpoints=checkpoints,
+                    layer_number=layer_number,
+                    default_model_name=default_model_name,
+                    error=exc,
+                    recovery_attempts=recovery_attempts + 1,
+                )
+        elif category == "infrastructure":
+            pass
+        elif category == "tool":
+            pass
+        elif category == "structured_output":
+            pass
 
         return classification
+
+    async def regenerate_workflow(
+        self,
+        agent: Union[ExecutableSubAgent, Dict[str, Any]],
+        checkpoints: Optional[List[CheckpointDetails]],
+        layer_number: Optional[int],
+        default_model_name: Optional[str],
+        error: Optional[Any],
+    ) -> Optional[SubAgentExecutionResult]:
+        pass

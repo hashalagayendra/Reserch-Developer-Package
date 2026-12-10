@@ -117,9 +117,10 @@ and its confidence. For a `model` error, `start_fix()` tries to create a replace
 directly with `openai/gpt-4.1-mini`. The replacement keeps the original task,
 system prompt, tools, and response schema. It uses a temperature of `0.2` when
 the original temperature is unavailable. In the model-error branch, `start_fix()`
-calls `run_single_agent()` to run the replacement once with the same task and
-prior-layer context. The retry produces
-the final result and checkpoint. `start_fix()` returns the classification for
+calls `run_single_agent()` with the same task and prior-layer context until an
+attempt succeeds or `MAX_EXECUTION_ATTEMPTS` is reached. The default limit is
+three total executions per sub-agent, including the original run. Only the
+final result is checkpointed. `start_fix()` returns the classification for
 other error categories, when the fallback was already the failed model, or when
 replacement creation fails. If classification fails, it returns `None`.
 

@@ -22,7 +22,9 @@ async def run_single_agent(
     checkpoints: Optional[List[CheckpointDetails]] = None,
     layer_number: Optional[int] = None,
     default_model_name: Optional[str] = None,
-    error_correction_agent: Optional[Any] = None
+    error_correction_agent: Optional[Any] = None,
+    *,
+    raise_on_failure: bool = False,
 ) -> SubAgentExecutionResult:
     """
     Executes a single sub-agent using its compiled LangGraph executor.
@@ -33,6 +35,7 @@ async def run_single_agent(
         layer_number (Optional[int], optional): Current execution layer number.
         default_model_name (Optional[str], optional): Fallback model name if not present in agent.
         error_correction_agent (Optional[Any], optional): Sub-agent for error diagnosis and recovery.
+        raise_on_failure (bool, optional): Raise the execution error before attempting recovery or recording a failure checkpoint.
         
     Returns:
         SubAgentExecutionResult: The result of the sub-agent execution containing status, response, messages, and error if any.
@@ -165,7 +168,8 @@ async def run_single_agent(
         # [LOGGING] Sub-Agent Execution Failed
         # ---------------------------------------------------------------------
         WorkflowLogger.log_subagent_failed(agent_name=agent_name, error=e)
-
+        if raise_on_failure:
+            raise
 
         messages = getattr(e, "messages", messages)
         if error_correction_agent is not None:
