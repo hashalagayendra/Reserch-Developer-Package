@@ -164,7 +164,12 @@ class ErrorCorrectionSubAgent:
                     recovery_attempts=recovery_attempts + 1,
                 )
         elif category == "infrastructure":
-            pass
+            return await run_single_agent(
+                agent=agent,
+                checkpoints=checkpoints,
+                layer_number=layer_number,
+                default_model_name=default_model_name,
+            )
         elif category == "tool":
             pass
         elif category == "structured_output":
