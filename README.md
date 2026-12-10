@@ -104,10 +104,11 @@ EMBEDDING_MODEL=voyageai/voyage-4-lite
 
 Failed sub-agents are classified using `typesafe/jev-1.14` through OpenRouter's
 [System One API](https://openrouter.ai/docs/guides/community/typesafe-sdk).
-`ErrorCorrectionSubAgent` initializes `langchain_typesafe.TypeSafeClassifier`
-with the configured OpenRouter key and `base_url="https://openrouter.ai/api"`.
-Its `classify_error()` method calls `ainvoke()` with state and a `Choice` question,
-then reads `response.choices["error_category"].probabilities` for all four scores.
+`ErrorCorrectionSubAgent` passes the configured OpenRouter key, base URL, and
+Jev model to `ErrorClassifier`, which initializes the `TypeSafeClassifier` client.
+`start_fix()` passes the error, failed agent name, task, and model to `run_classifier()`.
+`run_classifier()` calls `ainvoke()` with that context and a `Choice` question,
+then returns a dictionary with `category`, `confidence`, and all four `probabilities`.
 The model is hardcoded in [`error_correction_sub_agent.py`](src/research/workflows/main_workflow/error_correction_agent/error_correction_sub_agent.py).
 The four categories are `model`, `infrastructure`, `tool`, and `structured_output`.
 `ErrorCorrectionSubAgent` also creates `ErrorCorrectionAgent` during initialization
