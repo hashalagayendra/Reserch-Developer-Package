@@ -37,6 +37,15 @@ console = Console()
 class WorkflowLogger:
     """Centralized visual logger for the entire workflow execution lifecycle."""
 
+    @staticmethod
+    def log_tool_recovery(tool_name: str, step: str, message: str) -> None:
+        """Show recovery progress in the same terminal as the main workflow."""
+        console.print(
+            f"[Tool recovery] {tool_name} | {step} | {message}",
+            markup=False,
+            highlight=False,
+        )
+
     # =========================================================================
     # 1. ORCHESTRATOR PLANNING LOGS
     # =========================================================================

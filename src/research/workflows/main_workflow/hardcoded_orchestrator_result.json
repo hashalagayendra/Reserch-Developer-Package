@@ -5,11 +5,30 @@
         "layer_number": 1,
         "sub_agents": [
           {
-            "name": "DraftAgent",
-            "system_prompt": "Write a short, clear response.",
-            "task": "Explain to a junior developer how an API client should handle a temporary network timeout. Compare retrying immediately with using exponential backoff, and give one example of an operation that is safe to retry and one that could cause duplicate side effects. Keep the answer under 200 words.",
-            "model_name": "test/fake-model",
-            "tools": [],
+            "name": "CityGeocodingAgent",
+            "system_prompt": "Use the assigned geocoding tool before answering. Base your answer on coordinates returned by the tool.",
+            "task": "Look up the latitude and longitude of Colombo, Sri Lanka. Call the assigned geocoding tool with the city name Colombo and report the coordinates it returns.",
+            "model_name": "deepseek/deepseek-v4-flash",
+            "tools": [
+              {
+                "tool_title": "geocode_city",
+                "description": "Look up latitude and longitude coordinates by city name.",
+                "argument": {
+                  "city": {
+                    "type": "string",
+                    "description": "City name to geocode, for example Colombo.",
+                    "in": "query",
+                    "required": true
+                  }
+                },
+                "api_url": "https://example.invalid/geocode/{location_id}",
+                "http_method": "GET",
+                "headers": {},
+                "test_arguments": {
+                  "city": "Colombo"
+                }
+              }
+            ],
             "mcp_tool_names": []
           }
         ]

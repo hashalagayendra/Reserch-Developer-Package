@@ -1,7 +1,7 @@
 import asyncio
 import logging
 from pydantic import BaseModel
-from research.execution_errors import raise_tool_message_error
+from research.execution_errors import ToolExecutionError, raise_tool_message_error
 from typing import List, Dict, Any, Union, Optional
 from research.workflows.main_workflow.schemas import (
     ExecutableSubAgent,
@@ -183,6 +183,13 @@ async def run_single_agent(
                 )
                 if isinstance(recovery_result, SubAgentExecutionResult):
                     return recovery_result
+                if isinstance(recovery_result, ExecutableSubAgent) and isinstance(e, ToolExecutionError):
+                    WorkflowLogger.log_tool_recovery(
+                        e.tool_name,
+                        "handoff",
+                        f"Received rebuilt agent {recovery_result.name!r}. "
+                        "No retry is wired here. Recording the original error.",
+                    )
             except Exception:
                 logging.getLogger(__name__).exception("Error reporting failed for %s", agent_name)
 

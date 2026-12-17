@@ -7,9 +7,11 @@ Classifies sub-agent failures with Jev and retries model errors with a replaceme
 import logging
 from typing import Any, Dict, List, Optional, Union
 from langchain.agents import create_agent
+from langchain_core.tools import BaseTool
 from langchain_openrouter import ChatOpenRouter
 from pydantic import SecretStr
 from .error_classification import ErrorClassifier
+from research.execution_errors import ToolExecutionError
 from research.workflows.main_workflow.schemas import (
     ExecutableSubAgent,
     CheckpointDetails,
@@ -17,6 +19,11 @@ from research.workflows.main_workflow.schemas import (
 )
 from research.workflows.main_workflow.utility.create_single_agent import create_single_agent
 from research.workflows.main_workflow.utility.layer_execution_engine import run_single_agent
+from research.workflows.main_workflow.workflow_logger import WorkflowLogger
+from research.workflows.tool_descovery_workflow.tool_recovery import (
+    ToolRecoveryWorkflow,
+    create_replacement_tool,
+)
 
 
 class ErrorCorrectionSubAgent:
@@ -67,8 +74,8 @@ class ErrorCorrectionSubAgent:
         error: Optional[Any] = None,
         *,
         recovery_attempts: int = 0,
-    ) -> Optional[Union[Dict[str, Any], SubAgentExecutionResult]]:
-        """Try normal recovery up to three times, then hand off to workflow regeneration."""
+    ) -> Optional[Union[Dict[str, Any], SubAgentExecutionResult, ExecutableSubAgent]]:
+        """Handle a failure and return a rebuilt agent when tool recovery succeeds."""
         if recovery_attempts >= 3:
             return await self.regenerate_workflow(
                 agent=agent,
@@ -123,10 +130,10 @@ class ErrorCorrectionSubAgent:
             return None
 
         category = classification["category"]
+        fallback_model = "deepseek/deepseek-v4-flash"
         print(f"Error Classification for {agent_name} (Layer {layer_number}): "
               f"{category} (confidence {classification['confidence']:.1%})")
         if category == "model":
-            fallback_model = "deepseek/deepseek-v4-flash"
             retry_agent = agent
             try:
                 agent_temperature = getattr(agent_llm, "temperature", None)
@@ -171,7 +178,75 @@ class ErrorCorrectionSubAgent:
                 default_model_name=default_model_name,
             )
         elif category == "tool":
-            pass
+            if not isinstance(error, ToolExecutionError) or error.tool_name in (None, "", "unknown"):
+                WorkflowLogger.log_tool_recovery(
+                    agent_name, "handoff", f"Skipped on layer {layer_number}. No named tool execution error.",
+                )
+                return classification
+
+            matches = [
+                tool for tool in (agent_tools or [])
+                if isinstance(tool, BaseTool) and tool.name == error.tool_name
+            ]
+            if len(matches) != 1:
+                WorkflowLogger.log_tool_recovery(
+                    error.tool_name,
+                    "handoff",
+                    f"Skipped for {agent_name} on layer {layer_number}. Found {len(matches)} matching tools.",
+                )
+                return classification
+
+            failed_tool = matches[0]
+            capability = failed_tool.description.strip() or failed_tool.name.replace("_", " ")
+            recovery_model = self.model_name or fallback_model
+            WorkflowLogger.log_tool_recovery(
+                failed_tool.name,
+                "handoff",
+                f"Starting discovery for {agent_name} on layer {layer_number} using {recovery_model}",
+            )
+            tool_recovery = ToolRecoveryWorkflow(
+                api_key=self.api_key or "",
+                model_name=recovery_model,
+            )
+            replacement = await tool_recovery.recover_tool(
+                failed_tool=failed_tool,
+                capability=capability,
+                error=error,
+            )
+            if replacement is None:
+                return classification
+
+            replacement_tool = create_replacement_tool(replacement)
+            other_tool_names = {
+                tool.name for tool in agent_tools
+                if isinstance(tool, BaseTool) and tool is not failed_tool
+            }
+            if replacement_tool.name in other_tool_names:
+                replacement_tool = replacement_tool.model_copy(update={"name": failed_tool.name})
+
+            agent_temperature = getattr(agent_llm, "temperature", None)
+            if agent_temperature is None:
+                agent_temperature = 0.2
+            api_key = getattr(agent_llm, "openrouter_api_key", None) or self.api_key
+            if isinstance(api_key, SecretStr):
+                api_key = api_key.get_secret_value()
+
+            rebuilt_agent = create_single_agent(
+                model_name=fallback_model,
+                system_prompt=agent_system_prompt,
+                task=agent_task,
+                name=agent_name,
+                tools=[replacement_tool if tool is failed_tool else tool for tool in agent_tools],
+                temperature=agent_temperature,
+                api_key=api_key,
+                response_format=agent_response_format,
+            )
+            WorkflowLogger.log_tool_recovery(
+                failed_tool.name,
+                "rebuild",
+                f"Rebuilt {agent_name} with {replacement_tool.name!r} and model {fallback_model}",
+            )
+            return rebuilt_agent
         elif category == "structured_output":
             pass
 
