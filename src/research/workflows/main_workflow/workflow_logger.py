@@ -19,6 +19,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.tree import Tree
 from rich.syntax import Syntax
+from rich.text import Text
 from rich import box
 
 # Ensure Windows terminal handles UTF-8 emojis and box characters cleanly
@@ -38,13 +39,46 @@ class WorkflowLogger:
     """Centralized visual logger for the entire workflow execution lifecycle."""
 
     @staticmethod
-    def log_tool_recovery(tool_name: str, step: str, message: str) -> None:
-        """Show recovery progress in the same terminal as the main workflow."""
-        console.print(
-            f"[Tool recovery] {tool_name} | {step} | {message}",
-            markup=False,
-            highlight=False,
-        )
+    def log_tool_recovery(
+        tool_name: str,
+        step: str,
+        message: str,
+        *,
+        status: str = "RUNNING",
+        details: Optional[List[tuple[str, str]]] = None,
+    ) -> None:
+        """Print progress as it happens and group each stage's output in a panel."""
+        stages = {
+            "query generation": "1/4  Generate search queries",
+            "web search": "2/4  Search the web",
+            "candidate extraction": "3/4  Extract API candidates",
+            "verification": "4/4  Verify replacements",
+        }
+        colors = {
+            "RUNNING": "cyan",
+            "DONE": "green",
+            "PASSED": "green",
+            "FAILED": "red",
+            "REJECTED": "yellow",
+            "SKIPPED": "yellow",
+            "BLOCKED": "yellow",
+        }
+        stage = stages.get(step, step.title())
+        color = colors[status]
+        label = Text(f"[Tool recovery] {tool_name} | {stage}", style="bold cyan")
+        if details is None:
+            label.append(f"  {status}", style=f"bold {color}")
+            label.append(f"  {message}")
+            console.print(label)
+            return
+
+        rows = Table.grid(padding=(0, 1))
+        rows.add_column(style="bold", no_wrap=True)
+        rows.add_column(ratio=1)
+        rows.add_row(Text(status, style=f"bold {color}"), Text(message))
+        for key, value in details:
+            rows.add_row(Text(key), Text(value))
+        console.print(Panel(rows, title=label, title_align="left", border_style=color))
 
     # =========================================================================
     # 1. ORCHESTRATOR PLANNING LOGS

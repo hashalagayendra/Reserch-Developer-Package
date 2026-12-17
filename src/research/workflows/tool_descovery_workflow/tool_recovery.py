@@ -219,12 +219,16 @@ class ToolRecoveryWorkflow:
             })
         except Exception as exc:
             WorkflowLogger.log_tool_recovery(
-                failed_tool, "query generation", f"Failed ({type(exc).__name__})",
+                failed_tool, "query generation", f"Model call failed ({type(exc).__name__}).", status="FAILED",
             )
             return {"search_queries": []}
 
         WorkflowLogger.log_tool_recovery(
-            failed_tool, "query generation", f"Generated {len(result.queries)} queries: {result.queries!r}",
+            failed_tool,
+            "query generation",
+            f"Generated {len(result.queries)} search queries",
+            status="DONE",
+            details=[(f"Query {index}", query[:240]) for index, query in enumerate(result.queries, start=1)],
         )
         return {"search_queries": result.queries}
 
@@ -234,31 +238,41 @@ class ToolRecoveryWorkflow:
         queries = state["search_queries"]
         if not queries:
             WorkflowLogger.log_tool_recovery(
-                failed_tool, "web search", "Skipped. No generated search queries.",
+                failed_tool, "web search", "No generated search queries.", status="SKIPPED",
             )
             return {"search_results": []}
 
         results = []
+        search_details = []
         for index, query in enumerate(queries, start=1):
             WorkflowLogger.log_tool_recovery(
-                failed_tool, "web search", f"Query {index}/{len(queries)}={query!r}",
+                failed_tool, "web search", f"Query {index}/{len(queries)} · {query[:240]}",
             )
             try:
                 matches = DDGS().text(query, max_results=RESULTS_PER_QUERY)
             except Exception as exc:
                 WorkflowLogger.log_tool_recovery(
-                    failed_tool, "web search", f"Query {index} failed ({type(exc).__name__})",
+                    failed_tool, "web search", f"Query {index} failed ({type(exc).__name__}).", status="FAILED",
                 )
+                search_details.append((f"Query {index}", f"Search failed ({type(exc).__name__})."))
                 continue
             matches = matches[:RESULTS_PER_QUERY]
             results.extend(matches)
-            titles = [str(item.get("title", ""))[:100] for item in matches]
+            titles = [
+                " ".join(str(item.get("title") or "Untitled result").split())[:120]
+                for item in matches
+            ]
+            search_details.append((f"Query {index}", "\n".join(f"• {title}" for title in titles) or "No results"))
             WorkflowLogger.log_tool_recovery(
-                failed_tool, "web search", f"Query {index} returned {len(matches)} result(s). Titles={titles!r}",
+                failed_tool, "web search", f"Query {index} returned {len(matches)} result(s).", status="DONE",
             )
 
         WorkflowLogger.log_tool_recovery(
-            failed_tool, "web search", f"Collected {len(results)} result(s) across {len(queries)} queries",
+            failed_tool,
+            "web search",
+            f"{len(results)} of {len(queries) * RESULTS_PER_QUERY} possible results collected",
+            status="DONE" if results else "BLOCKED",
+            details=search_details,
         )
         return {"search_results": results}
 
@@ -267,7 +281,7 @@ class ToolRecoveryWorkflow:
         search_results = state["search_results"]
         if not search_results:
             WorkflowLogger.log_tool_recovery(
-                failed_tool, "candidate extraction", "Skipped. No search results.",
+                failed_tool, "candidate extraction", "No search results to evaluate.", status="SKIPPED",
             )
             return {"candidates": []}
         WorkflowLogger.log_tool_recovery(
@@ -282,7 +296,7 @@ class ToolRecoveryWorkflow:
             })
         except Exception as exc:
             WorkflowLogger.log_tool_recovery(
-                failed_tool, "candidate extraction", f"Failed ({type(exc).__name__})",
+                failed_tool, "candidate extraction", f"Model call failed ({type(exc).__name__}).", status="FAILED",
             )
             return {"candidates": []}
         sources = {item.get("href") for item in search_results}
@@ -292,11 +306,18 @@ class ToolRecoveryWorkflow:
             candidate.tool_title for candidate in result.candidates
             if candidate.documentation_url not in sources
         ]
+        candidate_details = [
+            ("Accepted", ", ".join(names) or "None"),
+            ("Rejected", ", ".join(rejected) or "None"),
+        ]
+        if rejected:
+            candidate_details.append(("Reason", "Documentation URL absent from search results."))
         WorkflowLogger.log_tool_recovery(
             failed_tool,
             "candidate extraction",
-            f"Proposed {len(result.candidates)} candidate(s). Accepted={names!r}. "
-            f"Rejected (documentation URL absent from search results)={rejected!r}",
+            f"{len(result.candidates)} proposed · {len(candidates)} ready to test",
+            status="DONE" if candidates else "BLOCKED",
+            details=candidate_details,
         )
         return {"candidates": candidates}
 
@@ -305,15 +326,17 @@ class ToolRecoveryWorkflow:
         failed_tool = state["failed_tool_name"]
         candidates = state["candidates"]
         WorkflowLogger.log_tool_recovery(
-            failed_tool, "verification", f"{len(candidates)} candidate(s) to test",
+            failed_tool,
+            "verification",
+            f"Testing up to {len(candidates)} candidate(s)." if candidates else "No candidates to test.",
+            status="RUNNING" if candidates else "SKIPPED",
         )
         for candidate in candidates:
             name = candidate.tool_title
             WorkflowLogger.log_tool_recovery(
                 failed_tool,
                 "verification",
-                f"Testing {name!r}. Input fields={sorted(candidate.test_arguments)!r}. "
-                f"Expected response fields={candidate.response_fields!r}",
+                f"Testing {name} with a sample request.",
             )
             operation = "building the tool"
             try:
@@ -329,15 +352,22 @@ class ToolRecoveryWorkflow:
                     for field in candidate.response_fields
                     if not _has_response_field(payload, field.split("."))
                 ]
-                response_summary = f"JSON type={type(payload).__name__}, length={len(output)} characters"
+                response_summary = f"{type(payload).__name__} · {len(output)} characters"
                 if isinstance(payload, dict):
                     keys = [key[:80] for key in list(payload)[:10]]
-                    response_summary += f", top-level keys={keys!r}"
+                    response_summary += f" · top-level keys {', '.join(keys)}"
+                test_details = [
+                    ("Sample fields", ", ".join(sorted(candidate.test_arguments)) or "None"),
+                    ("Expected fields", ", ".join(candidate.response_fields)),
+                    ("JSON response", response_summary),
+                ]
                 if missing_fields:
                     WorkflowLogger.log_tool_recovery(
                         failed_tool,
                         "verification",
-                        f"Rejected {name!r}. {response_summary}. Missing or empty fields={missing_fields!r}",
+                        name,
+                        status="REJECTED",
+                        details=[*test_details, ("Missing or empty", ", ".join(missing_fields))],
                     )
                 else:
                     operation = "building the replacement definition"
@@ -347,12 +377,17 @@ class ToolRecoveryWorkflow:
                     WorkflowLogger.log_tool_recovery(
                         failed_tool,
                         "verification",
-                        f"Passed {name!r}. {response_summary}. All expected fields present.",
+                        f"{name} returned all expected fields.",
+                        status="PASSED",
+                        details=test_details,
                     )
                     return {"replacement": replacement}
             except Exception as exc:
                 WorkflowLogger.log_tool_recovery(
-                    failed_tool, "verification", f"Rejected {name!r} while {operation} ({type(exc).__name__})",
+                    failed_tool,
+                    "verification",
+                    f"{name} failed while {operation} ({type(exc).__name__}).",
+                    status="REJECTED",
                 )
         return {"replacement": None}
 
@@ -390,7 +425,14 @@ class ToolRecoveryWorkflow:
             "argument_schema": schema,
         }
         WorkflowLogger.log_tool_recovery(
-            failed_tool.name, "start", f"Failure={failure!r}. Argument fields={list(failed_tool.args)!r}",
+            failed_tool.name,
+            "start",
+            "Looking for a replacement API",
+            details=[
+                ("Capability", capability.strip()),
+                ("Argument fields", ", ".join(failed_tool.args) or "None"),
+                *((key.replace("_", " ").capitalize(), str(value)) for key, value in failure.items()),
+            ],
         )
         result = await self.graph.ainvoke({
             "capability": capability.strip(),
@@ -399,6 +441,16 @@ class ToolRecoveryWorkflow:
             "failure": failure,
         })
         replacement = result["replacement"]
-        outcome = f"Selected {replacement.tool_title!r}" if replacement else "No replacement passed verification"
-        WorkflowLogger.log_tool_recovery(failed_tool.name, "result", outcome)
+        WorkflowLogger.log_tool_recovery(
+            failed_tool.name,
+            "result",
+            f"Selected {replacement.tool_title}" if replacement else "No replacement found",
+            status="DONE" if replacement else "BLOCKED",
+            details=[
+                ("Search results", str(len(result["search_results"]))),
+                ("Candidates to test", str(len(result["candidates"]))),
+                ("Next step", "Return the verified API definition to Error Correction."
+                 if replacement else "The execution engine records the original tool error."),
+            ],
+        )
         return replacement

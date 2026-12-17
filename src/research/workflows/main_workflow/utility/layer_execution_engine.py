@@ -189,6 +189,7 @@ async def run_single_agent(
                         "handoff",
                         f"Received rebuilt agent {recovery_result.name!r}. "
                         "No retry is wired here. Recording the original error.",
+                        status="BLOCKED",
                     )
             except Exception:
                 logging.getLogger(__name__).exception("Error reporting failed for %s", agent_name)

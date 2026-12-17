@@ -180,7 +180,8 @@ class ErrorCorrectionSubAgent:
         elif category == "tool":
             if not isinstance(error, ToolExecutionError) or error.tool_name in (None, "", "unknown"):
                 WorkflowLogger.log_tool_recovery(
-                    agent_name, "handoff", f"Skipped on layer {layer_number}. No named tool execution error.",
+                    agent_name, "handoff", f"No named tool execution error on layer {layer_number}.",
+                    status="SKIPPED",
                 )
                 return classification
 
@@ -192,7 +193,8 @@ class ErrorCorrectionSubAgent:
                 WorkflowLogger.log_tool_recovery(
                     error.tool_name,
                     "handoff",
-                    f"Skipped for {agent_name} on layer {layer_number}. Found {len(matches)} matching tools.",
+                    f"Found {len(matches)} matching tools for {agent_name} on layer {layer_number}.",
+                    status="SKIPPED",
                 )
                 return classification
 
@@ -202,7 +204,13 @@ class ErrorCorrectionSubAgent:
             WorkflowLogger.log_tool_recovery(
                 failed_tool.name,
                 "handoff",
-                f"Starting discovery for {agent_name} on layer {layer_number} using {recovery_model}",
+                "Routing the error to Tool Recovery",
+                status="DONE",
+                details=[
+                    ("Jev decision", f"Tool error · {classification['confidence']:.1%} confidence"),
+                    ("Agent", f"{agent_name} · Layer {layer_number}"),
+                    ("Recovery model", recovery_model),
+                ],
             )
             tool_recovery = ToolRecoveryWorkflow(
                 api_key=self.api_key or "",
@@ -244,7 +252,8 @@ class ErrorCorrectionSubAgent:
             WorkflowLogger.log_tool_recovery(
                 failed_tool.name,
                 "rebuild",
-                f"Rebuilt {agent_name} with {replacement_tool.name!r} and model {fallback_model}",
+                f"Rebuilt {agent_name} with {replacement_tool.name!r} and model {fallback_model}.",
+                status="DONE",
             )
             return rebuilt_agent
         elif category == "structured_output":

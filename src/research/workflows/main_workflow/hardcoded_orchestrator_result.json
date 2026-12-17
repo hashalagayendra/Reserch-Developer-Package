@@ -5,30 +5,51 @@
         "layer_number": 1,
         "sub_agents": [
           {
-            "name": "CityGeocodingAgent",
-            "system_prompt": "Use the assigned geocoding tool before answering. Base your answer on coordinates returned by the tool.",
-            "task": "Look up the latitude and longitude of Colombo, Sri Lanka. Call the assigned geocoding tool with the city name Colombo and report the coordinates it returns.",
+            "name": "BookEditionAgent",
+            "system_prompt": "Call get_book_edition with the ISBN from the task before answering. Report the title, publisher, publication date, and ISBN-13 from the returned edition record. If no record is available, report that the lookup was incomplete.",
+            "task": "Retrieve the Open Library edition record for ISBN 9780140328721.",
             "model_name": "deepseek/deepseek-v4-flash",
             "tools": [
               {
-                "tool_title": "geocode_city",
-                "description": "Look up latitude and longitude coordinates by city name.",
+                "tool_title": "get_book_edition",
+                "description": "Look up a book edition by ISBN in Open Library to retrieve its title, publisher, and publication date.",
                 "argument": {
-                  "city": {
+                  "isbn": {
                     "type": "string",
-                    "description": "City name to geocode, for example Colombo.",
-                    "in": "query",
+                    "description": "ISBN-10 or ISBN-13 as a string.",
+                    "in": "path",
                     "required": true
                   }
                 },
-                "api_url": "https://example.invalid/geocode/{location_id}",
+                "api_url": "https://openlibrary.org/isbn/{isbn}.json",
                 "http_method": "GET",
                 "headers": {},
                 "test_arguments": {
-                  "city": "Colombo"
+                  "isbn": "9780140328721"
                 }
               }
             ],
+            "mcp_tool_names": []
+          },
+          {
+            "name": "ISBNValidationAgent",
+            "system_prompt": "Validate the supplied ISBN-13 using alternating weights of 1 and 3 on the first twelve digits. The check digit is (10 minus the weighted sum modulo 10) modulo 10. Report the ISBN and whether its check digit matches.",
+            "task": "Check whether ISBN 9780140328721 has a valid ISBN-13 check digit.",
+            "model_name": "deepseek/deepseek-v4-flash",
+            "tools": [],
+            "mcp_tool_names": []
+          }
+        ]
+      },
+      {
+        "layer_number": 2,
+        "sub_agents": [
+          {
+            "name": "EditionReportAgent",
+            "system_prompt": "Use the previous layer's BookEditionAgent and ISBNValidationAgent outputs. Report the title, publisher, and publication date only when the lookup provides those fields for the requested edition. If the lookup is incomplete or the edition ISBN cannot be confirmed, say what could not be verified. A valid check digit alone does not confirm edition metadata.",
+            "task": "Produce the final book edition report for ISBN 9780140328721 using the lookup and ISBN check.",
+            "model_name": "deepseek/deepseek-v4-flash",
+            "tools": [],
             "mcp_tool_names": []
           }
         ]
