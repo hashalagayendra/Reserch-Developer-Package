@@ -48,6 +48,7 @@ _RECOVERY_STAGES = {
     "fallback": "Switch to alternatives",
     "query generation": "Search queries",
     "web search": "Web search",
+    "read api docs": "Read API docs",
     "candidate extraction": "API definitions",
     "verification": "Alternative tests",
     "result": "Tool result",
