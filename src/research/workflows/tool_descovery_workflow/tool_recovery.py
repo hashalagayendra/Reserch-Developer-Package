@@ -22,7 +22,7 @@ class RecoveryState(TypedDict):
     capability: str
     error: ToolExecutionError
     tool_definition: dict[str, Any] | None
-    tool: BaseTool | None
+    final_return_tool: BaseTool | None
 
 
 class ToolRecoveryWorkflow:
@@ -32,6 +32,8 @@ class ToolRecoveryWorkflow:
         self,
         api_key: str,
         model_name: str = "deepseek/deepseek-v4-flash",
+        *,
+        find_alternatives_tools: bool = True,
     ) -> None:
         self.api_key = api_key
         self.model_name = model_name
@@ -44,7 +46,9 @@ class ToolRecoveryWorkflow:
         graph.add_edge("tool_repair_by_ai", "build_and_test_tool")
         graph.add_conditional_edges(
             "build_and_test_tool",
-            lambda state: "web_search" if state["tool"] is None else END,
+            lambda state: (
+                "web_search" if find_alternatives_tools and state["final_return_tool"] is None else END
+            ),
             ["web_search", END],
         )
         graph.add_edge("web_search", END)
@@ -71,9 +75,9 @@ class ToolRecoveryWorkflow:
             "capability": capability,
             "error": error,
             "tool_definition": None,
-            "tool": None,
+            "final_return_tool": None,
         })
-        return result["tool"]
+        return result["final_return_tool"]
 
     async def _tool_repair_by_ai(self, state: RecoveryState) -> dict[str, dict[str, Any] | None]:
         """Send the failed tool context to the model and store its definition as JSON."""
@@ -201,7 +205,7 @@ class ToolRecoveryWorkflow:
             )
             # --- End logging ---
 
-            return {"tool": None}
+            return {"final_return_tool": None}
 
         # --- Logging: tool test started ---
         WorkflowLogger.log_tool_recovery(tool_name, "repair test", "Building and testing the repaired tool.")
@@ -232,7 +236,7 @@ class ToolRecoveryWorkflow:
             )
             # --- End logging ---
 
-            return {"tool": None}
+            return {"final_return_tool": None}
 
         # --- Logging: tool test passed ---
         WorkflowLogger.log_tool_recovery(
@@ -240,9 +244,9 @@ class ToolRecoveryWorkflow:
         )
         # --- End logging ---
 
-        return {"tool": runnable_tool}
+        return {"final_return_tool": runnable_tool}
 
     @staticmethod
     def _web_search(_state: RecoveryState) -> dict[str, BaseTool | None]:
         """Placeholder for finding an alternative tool when the repair fails."""
-        return {"tool": None}
+        return {"final_return_tool": None}
