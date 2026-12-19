@@ -77,6 +77,7 @@ class ErrorCorrectionSubAgent:
             agent_model = agent.get("model_name")
             agent_system_prompt = agent.get("system_prompt", "")
             agent_tools = agent.get("tools")
+            api_tool_definitions = agent.get("api_tool_definitions") or {}
             agent_llm = agent.get("llm")
             agent_response_format = agent.get("response_format")
         else:
@@ -85,6 +86,7 @@ class ErrorCorrectionSubAgent:
             agent_model = getattr(agent, "model_name", None)
             agent_system_prompt = getattr(agent, "system_prompt", "")
             agent_tools = getattr(agent, "tools", None)
+            api_tool_definitions = getattr(agent, "api_tool_definitions", {}) or {}
             agent_llm = getattr(agent, "llm", None)
             agent_response_format = getattr(agent, "response_format", None)
 
@@ -184,10 +186,10 @@ class ErrorCorrectionSubAgent:
                     tool_recovery = ToolRecoveryWorkflow(
                         api_key=self.api_key or "",
                         model_name=recovery_model,
-                        replace_only=False,
                     )
                     replacement_tool = await tool_recovery.recover_tool(
                         failed_tool=failed_tool,
+                        original_definition=api_tool_definitions.get(failed_tool.name),
                         agent_name=agent_name,
                         agent_task=agent_task,
                         capability=capability,

@@ -112,6 +112,10 @@ def _refresh_recovery_view() -> None:
 class WorkflowLogger:
     """Centralized visual logger for the entire workflow execution lifecycle."""
 
+    # =========================================================================
+    # ERROR CLASSIFICATION AND TOOL RECOVERY LOGS
+    # =========================================================================
+
     @staticmethod
     def log_recovery_decision(
         agent_name: str,
@@ -158,6 +162,7 @@ class WorkflowLogger:
                 if view.steps:
                     console.print(view.render())
 
+    # Tool recovery nodes use this to update their rows in the live recovery table.
     @staticmethod
     def log_tool_recovery(
         tool_name: str,

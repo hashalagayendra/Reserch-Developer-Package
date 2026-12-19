@@ -3,6 +3,7 @@ from langchain.agents import create_agent
 from research.execution_errors import RaiseToolErrorsMiddleware
 from langchain_core.tools import BaseTool
 from langchain_openrouter import ChatOpenRouter
+from pydantic import ValidationError
 from research.workflows.tool_descovery_workflow.tool_genarator import create_dynamic_api_tool
 from research.workflows.tool_descovery_workflow.tool_discovery import APIToolDefinition
 from research.workflows.main_workflow.schemas import ExecutableSubAgent
@@ -41,13 +42,22 @@ def create_single_agent(
 
     # 1. Convert APIToolDefinition instances or tool dictionaries into executable tools using create_dynamic_api_tool
     executable_agent_tools: List[Any] = []
-    for t in agent_tools:
-        if isinstance(t, APIToolDefinition):
-            executable_agent_tools.append(create_dynamic_api_tool(t.model_dump()))
-        elif isinstance(t, dict):
-            executable_agent_tools.append(create_dynamic_api_tool(t))
+    original_definitions: dict[str, APIToolDefinition] = {}
+    for tool in agent_tools:
+        if isinstance(tool, APIToolDefinition):
+            runnable_tool = create_dynamic_api_tool(tool.model_dump())
+            executable_agent_tools.append(runnable_tool)
+            original_definitions[runnable_tool.name] = tool.model_copy(deep=True)
+        elif isinstance(tool, dict):
+            runnable_tool = create_dynamic_api_tool(tool)
+            executable_agent_tools.append(runnable_tool)
+            try:
+                original_definitions[runnable_tool.name] = APIToolDefinition.model_validate(tool)
+            except ValidationError:
+                # Plain tool dictionaries can still be executable without a full API definition.
+                pass
         else:
-            executable_agent_tools.append(t)
+            executable_agent_tools.append(tool)
 
     # Combine converted workflow API tools and assigned MCP tools in one executor.
     executable_agent_tools.extend(assigned_mcp_tools or [])
@@ -98,6 +108,7 @@ def create_single_agent(
         model_name=model_name,
         llm=sub_agent_llm,
         tools=executable_agent_tools,
+        api_tool_definitions=original_definitions,
         executor=agent_executor,
         response_format=response_format
     )

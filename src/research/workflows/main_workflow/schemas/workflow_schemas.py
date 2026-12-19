@@ -38,6 +38,11 @@ class ExecutableSubAgent(BaseModel):
     model_name: str = Field(description="The LLM model name used for this sub-agent")
     llm: Optional[Any] = Field(default=None, description="Initialized LLM model instance (e.g. ChatOpenRouter)")
     tools: Optional[List[Any]] = Field(default_factory=list, description="List of tools bound to this agent")
+    api_tool_definitions: Dict[str, APIToolDefinition] = Field(
+        default_factory=dict,
+        exclude=True,
+        description="Original API definitions keyed by the bound tool name.",
+    )
     executor: Optional[Any] = Field(default=None, description="Compiled executable React agent executor (LangGraph)")
     response_format: Optional[Any] = Field(default=None, description="Optional structured response schema bound to this agent")
 
