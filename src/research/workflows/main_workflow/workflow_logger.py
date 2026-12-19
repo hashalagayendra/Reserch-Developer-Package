@@ -13,8 +13,13 @@ Uses the 'rich' library to render boxes, trees, tables, syntax-highlighted JSON,
 import sys
 import json
 import time
-from typing import Any, Dict, List, Optional
-from rich.console import Console
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from threading import Lock
+from typing import Any, Dict, Iterator, List, Optional
+from rich.console import Console, Group
+from rich.live import Live
 from rich.panel import Panel
 from rich.table import Table
 from rich.tree import Tree
@@ -35,8 +40,123 @@ if sys.platform == "win32":
 console = Console()
 
 
+_RECOVERY_STAGES = {
+    "diagnosis": "Original tool error",
+    "start": "Recovery mode",
+    "repair proposal": "Repair diagnosis",
+    "repair test": "Repair test",
+    "fallback": "Switch to alternatives",
+    "query generation": "Search queries",
+    "web search": "Web search",
+    "candidate extraction": "API definitions",
+    "verification": "Alternative tests",
+    "result": "Tool result",
+    "retry": "Agent retry",
+}
+_RECOVERY_STATUS = {
+    "RUNNING": ("Running", "cyan"),
+    "DONE": ("Done", "green"),
+    "PASSED": ("Passed", "green"),
+    "FAILED": ("Failed", "red"),
+    "REJECTED": ("Rejected", "yellow"),
+    "SKIPPED": ("Skipped", "dim"),
+    "BLOCKED": ("Blocked", "yellow"),
+}
+
+
+@dataclass
+class _RecoveryStep:
+    status: str
+    message: str
+    details: tuple[tuple[str, str], ...]
+
+
+@dataclass
+class _RecoveryView:
+    title: str
+    steps: dict[tuple[str, Optional[str]], _RecoveryStep] = field(default_factory=dict)
+
+    def render(self) -> Table:
+        table = Table(
+            title=Text(self.title, style="bold cyan"),
+            title_justify="left",
+            box=box.ROUNDED,
+            border_style="cyan",
+        )
+        table.add_column("Step", style="bold", ratio=2)
+        table.add_column("Status", no_wrap=True)
+        table.add_column("Output", ratio=5)
+        for (stage, attempt), step in self.steps.items():
+            label = f"  ↳ {attempt}" if attempt else _RECOVERY_STAGES.get(stage, stage.title())
+            status, color = _RECOVERY_STATUS[step.status]
+            output = Text(step.message)
+            for key, value in step.details:
+                output.append(f"\n{key}  ", style="bold dim")
+                output.append(value)
+            table.add_row(Text(label), Text(status, style=color), output)
+        return table
+
+
+_recovery_view: ContextVar[Optional[_RecoveryView]] = ContextVar("recovery_view", default=None)
+_recovery_lock = Lock()
+_active_recoveries: dict[int, _RecoveryView] = {}
+_recovery_live: Optional[Live] = None
+
+
+def _refresh_recovery_view() -> None:
+    if _recovery_live is not None:
+        tables = Group(*(view.render() for view in _active_recoveries.values()))
+        _recovery_live.update(tables, refresh=True)
+
+
 class WorkflowLogger:
     """Centralized visual logger for the entire workflow execution lifecycle."""
+
+    @staticmethod
+    def log_recovery_decision(
+        agent_name: str,
+        layer_number: Optional[int],
+        classification: str,
+        action: str,
+        *,
+        confidence: Optional[float] = None,
+    ) -> None:
+        """Show the error classification and the recovery action together."""
+        scope = f"Layer {layer_number} / {agent_name}" if layer_number is not None else agent_name
+        details = Table.grid(padding=(0, 2))
+        details.add_column(style="bold")
+        details.add_column()
+        category = Text(classification)
+        if confidence is not None:
+            category.append(f" ({confidence:.1%} confidence)", style="dim")
+        details.add_row("Error category", category)
+        details.add_row("Action", Text(action))
+        console.print(Panel(
+            details, title=Text(f"Recovery decision · {scope}"),
+            title_align="left", border_style="cyan", box=box.ROUNDED,
+        ))
+
+    @staticmethod
+    @contextmanager
+    def tool_recovery_view(agent_name: str, tool_name: str) -> Iterator[None]:
+        """Keep one live table per recovery and print the completed table to the log."""
+        global _recovery_live
+        view = _RecoveryView(f"Tool recovery · {agent_name} / {tool_name}")
+        token = _recovery_view.set(view)
+        try:
+            yield
+        finally:
+            _recovery_view.reset(token)
+            with _recovery_lock:
+                _active_recoveries.pop(id(view), None)
+                if _recovery_live is not None:
+                    if _active_recoveries:
+                        _refresh_recovery_view()
+                    else:
+                        _recovery_live.stop()
+                        _recovery_live = None
+                if view.steps:
+                    console.print(view.render())
 
     @staticmethod
     def log_tool_recovery(
@@ -46,39 +166,30 @@ class WorkflowLogger:
         *,
         status: str = "RUNNING",
         details: Optional[List[tuple[str, str]]] = None,
+        attempt: Optional[str] = None,
     ) -> None:
-        """Print progress as it happens and group each stage's output in a panel."""
-        stages = {
-            "query generation": "1/4  Generate search queries",
-            "web search": "2/4  Search the web",
-            "candidate extraction": "3/4  Extract API candidates",
-            "verification": "4/4  Verify replacements",
-        }
-        colors = {
-            "RUNNING": "cyan",
-            "DONE": "green",
-            "PASSED": "green",
-            "FAILED": "red",
-            "REJECTED": "yellow",
-            "SKIPPED": "yellow",
-            "BLOCKED": "yellow",
-        }
-        stage = stages.get(step, step.title())
-        color = colors[status]
-        label = Text(f"[Tool recovery] {tool_name} | {stage}", style="bold cyan")
-        if details is None:
-            label.append(f"  {status}", style=f"bold {color}")
-            label.append(f"  {message}")
-            console.print(label)
+        """Update a node or candidate row with structured status and output."""
+        global _recovery_live
+        view = _recovery_view.get()
+        key = (step, attempt)
+        output = _RecoveryStep(status, message, tuple(details or ()))
+        if view is None:
+            standalone = _RecoveryView(f"Tool recovery · {tool_name}", {key: output})
+            console.print(standalone.render())
             return
 
-        rows = Table.grid(padding=(0, 1))
-        rows.add_column(style="bold", no_wrap=True)
-        rows.add_column(ratio=1)
-        rows.add_row(Text(status, style=f"bold {color}"), Text(message))
-        for key, value in details:
-            rows.add_row(Text(key), Text(value))
-        console.print(Panel(rows, title=label, title_align="left", border_style=color))
+        with _recovery_lock:
+            view.steps[key] = output
+            if not console.is_terminal or console.is_dumb_terminal:
+                return
+            _active_recoveries[id(view)] = view
+            if _recovery_live is None:
+                _recovery_live = Live(
+                    console=console, auto_refresh=False, transient=True,
+                    redirect_stdout=False, redirect_stderr=False,
+                )
+                _recovery_live.start()
+            _refresh_recovery_view()
 
     # =========================================================================
     # 1. ORCHESTRATOR PLANNING LOGS
@@ -437,15 +548,20 @@ class WorkflowLogger:
         console.print()
 
     @classmethod
-    def log_subagent_failed(cls, agent_name: str, error: Any) -> None:
-        """Visual box for sub-agent execution error."""
+    def log_subagent_failed(
+        cls, agent_name: str, error: Any, layer_number: Optional[int] = None,
+    ) -> None:
+        """Show the exception once, with the failed agent and layer."""
+        scope = f"Layer {layer_number} / {agent_name}" if layer_number is not None else agent_name
+        message = Text(f"{type(error).__name__}\n", style="bold red")
+        message.append(str(error))
         console.print(
             Panel(
-                f"[bold red]Error: {error}[/bold red]",
-                title=f"[bold red]❌ [FAILED SUB-AGENT]: {agent_name}[/bold red]",
+                message,
+                title=Text(f"Agent failed · {scope}", style="bold red"),
+                title_align="left",
                 border_style="red",
                 box=box.ROUNDED,
-                padding=(1, 2),
             )
         )
 

@@ -1,7 +1,7 @@
 """
 Error Correction Sub-Agent for Main Workflow.
 
-Classifies sub-agent failures with Jev and retries model errors with a replacement.
+Classifies sub-agent failures with Jev and runs a single recovery attempt.
 """
 
 import logging
@@ -20,10 +20,7 @@ from research.workflows.main_workflow.schemas import (
 from research.workflows.main_workflow.utility.create_single_agent import create_single_agent
 from research.workflows.main_workflow.utility.layer_execution_engine import run_single_agent
 from research.workflows.main_workflow.workflow_logger import WorkflowLogger
-from research.workflows.tool_descovery_workflow.tool_recovery import (
-    ToolRecoveryWorkflow,
-    create_replacement_tool,
-)
+from research.workflows.tool_descovery_workflow.tool_recovery import ToolRecoveryWorkflow
 
 
 class ErrorCorrectionSubAgent:
@@ -72,19 +69,8 @@ class ErrorCorrectionSubAgent:
         layer_number: Optional[int] = None,
         default_model_name: Optional[str] = None,
         error: Optional[Any] = None,
-        *,
-        recovery_attempts: int = 0,
-    ) -> Optional[Union[Dict[str, Any], SubAgentExecutionResult, ExecutableSubAgent]]:
-        """Handle a failure and return a rebuilt agent when tool recovery succeeds."""
-        if recovery_attempts >= 3:
-            return await self.regenerate_workflow(
-                agent=agent,
-                checkpoints=checkpoints,
-                layer_number=layer_number,
-                default_model_name=default_model_name,
-                error=error,
-            )
-
+    ) -> Optional[SubAgentExecutionResult]:
+        """Run one recovery attempt and return its result if available."""
         if isinstance(agent, dict):
             agent_name = agent.get("name", "SubAgent")
             agent_task = agent.get("task", "")
@@ -104,17 +90,6 @@ class ErrorCorrectionSubAgent:
 
         agent_model = agent_model or default_model_name
 
-        print("--- [Error Correction Agent] ---")
-        print(f"Agent Name: {agent_name}")
-        print(f"Agent Task: {agent_task}")
-        print(f"Agent Model: {agent_model}")
-        print(f"Layer Number: {layer_number}")
-        print(f"Error Type: {type(error).__name__}")
-        print(f"Error: {error}")
-        if getattr(error, "tool_name", None):
-            print(f"Failed Tool: {error.tool_name}")
-        print("--------------------------------")
-
         try:
             classification = await self.error_classifier.run_classifier(
                 error,
@@ -123,18 +98,24 @@ class ErrorCorrectionSubAgent:
                 model_name=agent_model,
             )
         except Exception as exc:
-            logging.getLogger(__name__).warning(
-                "Error classification failed for %s in layer %s (%s)",
-                agent_name, layer_number, type(exc).__name__,
+            WorkflowLogger.log_recovery_decision(
+                agent_name, layer_number, f"Classification failed ({type(exc).__name__})",
+                "Keep the original error",
             )
             return None
 
         category = classification["category"]
         fallback_model = "deepseek/deepseek-v4-flash"
-        print(f"Error Classification for {agent_name} (Layer {layer_number}): "
-              f"{category} (confidence {classification['confidence']:.1%})")
+        action = {
+            "model": f"Retry with fallback model {fallback_model}",
+            "infrastructure": "Retry the same agent",
+            "tool": "Start tool recovery",
+        }.get(category, "Keep the original error")
+        WorkflowLogger.log_recovery_decision(
+            agent_name, layer_number, category.replace("_", " ").capitalize(),
+            action, confidence=classification["confidence"],
+        )
         if category == "model":
-            retry_agent = agent
             try:
                 agent_temperature = getattr(agent_llm, "temperature", None)
                 if agent_temperature is None:
@@ -162,14 +143,11 @@ class ErrorCorrectionSubAgent:
                     raise_on_failure=True,
                 )
             except Exception as exc:
-                return await self.start_fix(
-                    agent=retry_agent,
-                    checkpoints=checkpoints,
-                    layer_number=layer_number,
-                    default_model_name=default_model_name,
-                    error=exc,
-                    recovery_attempts=recovery_attempts + 1,
+                logging.getLogger(__name__).warning(
+                    "Model recovery failed for %s in layer %s (%s)",
+                    agent_name, layer_number, type(exc).__name__,
                 )
+                return None
         elif category == "infrastructure":
             return await run_single_agent(
                 agent=agent,
@@ -183,7 +161,7 @@ class ErrorCorrectionSubAgent:
                     agent_name, "handoff", f"No named tool execution error on layer {layer_number}.",
                     status="SKIPPED",
                 )
-                return classification
+                return None
 
             matches = [
                 tool for tool in (agent_tools or [])
@@ -196,77 +174,70 @@ class ErrorCorrectionSubAgent:
                     f"Found {len(matches)} matching tools for {agent_name} on layer {layer_number}.",
                     status="SKIPPED",
                 )
-                return classification
+                return None
 
             failed_tool = matches[0]
             capability = failed_tool.description.strip() or failed_tool.name.replace("_", " ")
             recovery_model = self.model_name or fallback_model
-            WorkflowLogger.log_tool_recovery(
-                failed_tool.name,
-                "handoff",
-                "Routing the error to Tool Recovery",
-                status="DONE",
-                details=[
-                    ("Jev decision", f"Tool error · {classification['confidence']:.1%} confidence"),
-                    ("Agent", f"{agent_name} · Layer {layer_number}"),
-                    ("Recovery model", recovery_model),
-                ],
-            )
-            tool_recovery = ToolRecoveryWorkflow(
-                api_key=self.api_key or "",
-                model_name=recovery_model,
-            )
-            replacement = await tool_recovery.recover_tool(
-                failed_tool=failed_tool,
-                capability=capability,
-                error=error,
-            )
-            if replacement is None:
-                return classification
+            with WorkflowLogger.tool_recovery_view(agent_name, failed_tool.name):
+                try:
+                    tool_recovery = ToolRecoveryWorkflow(
+                        api_key=self.api_key or "",
+                        model_name=recovery_model,
+                        replace_only=False,
+                    )
+                    replacement_tool = await tool_recovery.recover_tool(
+                        failed_tool=failed_tool,
+                        agent_name=agent_name,
+                        agent_task=agent_task,
+                        capability=capability,
+                        error=error,
+                    )
+                    if replacement_tool is None:
+                        return None
+                except Exception as recovery_error:
+                    WorkflowLogger.log_tool_recovery(
+                        failed_tool.name, "result", f"Tool workflow failed ({type(recovery_error).__name__}).",
+                        status="FAILED",
+                    )
+                    return None
 
-            replacement_tool = create_replacement_tool(replacement)
-            other_tool_names = {
-                tool.name for tool in agent_tools
-                if isinstance(tool, BaseTool) and tool is not failed_tool
-            }
-            if replacement_tool.name in other_tool_names:
-                replacement_tool = replacement_tool.model_copy(update={"name": failed_tool.name})
+                try:
+                    temperature = getattr(agent_llm, "temperature", None)
+                    api_key = getattr(agent_llm, "openrouter_api_key", None) or self.api_key
+                    if isinstance(api_key, SecretStr):
+                        api_key = api_key.get_secret_value()
 
-            agent_temperature = getattr(agent_llm, "temperature", None)
-            if agent_temperature is None:
-                agent_temperature = 0.2
-            api_key = getattr(agent_llm, "openrouter_api_key", None) or self.api_key
-            if isinstance(api_key, SecretStr):
-                api_key = api_key.get_secret_value()
+                    rebuilt_agent = create_single_agent(
+                        model_name=agent_model or fallback_model,
+                        system_prompt=agent_system_prompt,
+                        task=agent_task,
+                        name=agent_name,
+                        tools=[replacement_tool if tool is failed_tool else tool for tool in agent_tools],
+                        temperature=temperature if temperature is not None else 0.2,
+                        api_key=api_key,
+                        response_format=agent_response_format,
+                    )
+                    WorkflowLogger.log_tool_recovery(
+                        failed_tool.name, "retry", f"Retrying {agent_name!r} with the verified tool.",
+                    )
+                    result = await run_single_agent(
+                        agent=rebuilt_agent,
+                        checkpoints=checkpoints,
+                        layer_number=layer_number,
+                        default_model_name=default_model_name,
+                        raise_on_failure=True,
+                        required_tool_name=failed_tool.name,
+                    )
+                except Exception as retry_error:
+                    WorkflowLogger.log_tool_recovery(
+                        failed_tool.name, "retry", f"Agent retry failed ({type(retry_error).__name__}).",
+                        status="FAILED",
+                    )
+                    return None
 
-            rebuilt_agent = create_single_agent(
-                model_name=fallback_model,
-                system_prompt=agent_system_prompt,
-                task=agent_task,
-                name=agent_name,
-                tools=[replacement_tool if tool is failed_tool else tool for tool in agent_tools],
-                temperature=agent_temperature,
-                api_key=api_key,
-                response_format=agent_response_format,
-            )
-            WorkflowLogger.log_tool_recovery(
-                failed_tool.name,
-                "rebuild",
-                f"Rebuilt {agent_name} with {replacement_tool.name!r} and model {fallback_model}.",
-                status="DONE",
-            )
-            return rebuilt_agent
-        elif category == "structured_output":
-            pass
-
-        return classification
-
-    async def regenerate_workflow(
-        self,
-        agent: Union[ExecutableSubAgent, Dict[str, Any]],
-        checkpoints: Optional[List[CheckpointDetails]],
-        layer_number: Optional[int],
-        default_model_name: Optional[str],
-        error: Optional[Any],
-    ) -> Optional[SubAgentExecutionResult]:
-        pass
+                WorkflowLogger.log_tool_recovery(
+                    failed_tool.name, "retry", "The rebuilt agent used the verified tool.", status="PASSED",
+                )
+                return result
+        return None

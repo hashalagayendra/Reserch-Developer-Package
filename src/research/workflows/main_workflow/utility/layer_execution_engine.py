@@ -1,7 +1,8 @@
 import asyncio
 import logging
+from langchain_core.messages import ToolMessage
 from pydantic import BaseModel
-from research.execution_errors import ToolExecutionError, raise_tool_message_error
+from research.execution_errors import raise_tool_message_error
 from typing import List, Dict, Any, Union, Optional
 from research.workflows.main_workflow.schemas import (
     ExecutableSubAgent,
@@ -25,6 +26,7 @@ async def run_single_agent(
     error_correction_agent: Optional[Any] = None,
     *,
     raise_on_failure: bool = False,
+    required_tool_name: Optional[str] = None,
 ) -> SubAgentExecutionResult:
     """
     Executes a single sub-agent using its compiled LangGraph executor.
@@ -36,6 +38,7 @@ async def run_single_agent(
         default_model_name (Optional[str], optional): Fallback model name if not present in agent.
         error_correction_agent (Optional[Any], optional): Sub-agent for error diagnosis and recovery.
         raise_on_failure (bool, optional): Raise the execution error before attempting recovery or recording a failure checkpoint.
+        required_tool_name (Optional[str], optional): Require a result from this tool before accepting the agent output.
         
     Returns:
         SubAgentExecutionResult: The result of the sub-agent execution containing status, response, messages, and error if any.
@@ -100,6 +103,11 @@ async def run_single_agent(
         structured_response = res.get("structured_response") if isinstance(res, dict) else None
         messages = res.get("messages", []) if isinstance(res, dict) else []
         raise_tool_message_error(messages)
+        if required_tool_name and not any(
+            isinstance(message, ToolMessage) and message.name == required_tool_name
+            for message in messages
+        ):
+            raise ValueError(f"Recovered agent did not execute {required_tool_name!r}")
         if response_format is not None:
             if structured_response is None:
                 raise ValueError("Sub-agent did not return the required structured response")
@@ -167,7 +175,7 @@ async def run_single_agent(
         # ---------------------------------------------------------------------
         # [LOGGING] Sub-Agent Execution Failed
         # ---------------------------------------------------------------------
-        WorkflowLogger.log_subagent_failed(agent_name=agent_name, error=e)
+        WorkflowLogger.log_subagent_failed(agent_name=agent_name, error=e, layer_number=layer_number)
         if raise_on_failure:
             raise
 
@@ -183,14 +191,6 @@ async def run_single_agent(
                 )
                 if isinstance(recovery_result, SubAgentExecutionResult):
                     return recovery_result
-                if isinstance(recovery_result, ExecutableSubAgent) and isinstance(e, ToolExecutionError):
-                    WorkflowLogger.log_tool_recovery(
-                        e.tool_name,
-                        "handoff",
-                        f"Received rebuilt agent {recovery_result.name!r}. "
-                        "No retry is wired here. Recording the original error.",
-                        status="BLOCKED",
-                    )
             except Exception:
                 logging.getLogger(__name__).exception("Error reporting failed for %s", agent_name)
 

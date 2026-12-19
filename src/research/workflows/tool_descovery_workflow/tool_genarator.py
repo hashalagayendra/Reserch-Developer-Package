@@ -243,6 +243,31 @@ def create_dynamic_api_tool(tool_dict: Dict[str, Any]) -> StructuredTool:
     http_method = tool_dict.get("http_method", "GET").upper()
     headers = dict(tool_dict.get("headers") or {})
     argument_schema = tool_dict.get("argument") or {}
+    # Retain the endpoint template for repair without forwarding credentials or query values.
+    recovery_details = None
+    try:
+        endpoint = urllib.parse.urlsplit(api_url)
+        if (
+            http_method == "GET"
+            and endpoint.scheme == "https"
+            and endpoint.hostname
+            and endpoint.username is None
+            and endpoint.password is None
+            and all(
+                key.lower() == "accept" and value == "application/json"
+                for key, value in headers.items()
+            )
+        ):
+            recovery_details = {
+                "api_url": endpoint._replace(query="", fragment="").geturl(),
+                "argument_locations": {
+                    name: spec.get("in")
+                    for name, spec in argument_schema.items()
+                    if isinstance(spec, dict) and spec.get("in") in ("path", "query")
+                },
+            }
+    except ValueError:
+        pass
 
     # 1. Build schema for LLM
     args_schema = _build_pydantic_schema(tool_title, argument_schema)
@@ -289,5 +314,6 @@ def create_dynamic_api_tool(tool_dict: Dict[str, Any]) -> StructuredTool:
         func=execute_api_call,
         name=tool_title,
         description=description,
-        args_schema=args_schema
+        args_schema=args_schema,
+        metadata={"api_recovery": recovery_details} if recovery_details else None,
     )

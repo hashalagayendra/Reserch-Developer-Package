@@ -5,36 +5,36 @@
         "layer_number": 1,
         "sub_agents": [
           {
-            "name": "BookEditionAgent",
-            "system_prompt": "Call get_book_edition with the ISBN from the task before answering. Report the title, publisher, publication date, and ISBN-13 from the returned edition record. If no record is available, report that the lookup was incomplete.",
-            "task": "Retrieve the Open Library edition record for ISBN 9780140328721.",
+            "name": "CountryLookupAgent",
+            "system_prompt": "Call get_country_details for the country code in the task before answering. Use the tool's argument schema. Report the country name, capital, and region from the returned record for that country. If the lookup is incomplete, say which details could not be verified.",
+            "task": "Look up the country name, capital, and region for the country code JP using a public country information API.",
             "model_name": "deepseek/deepseek-v4-flash",
             "tools": [
               {
-                "tool_title": "get_book_edition",
-                "description": "Look up a book edition by ISBN in Open Library to retrieve its title, publisher, and publication date.",
+                "tool_title": "get_country_details",
+                "description": "Look up a country by its two-letter country code and return its name, capital, and region.",
                 "argument": {
-                  "isbn": {
+                  "country_code": {
                     "type": "string",
-                    "description": "ISBN-10 or ISBN-13 as a string.",
+                    "description": "Two-letter ISO 3166-1 alpha-2 country code.",
                     "in": "path",
                     "required": true
                   }
                 },
-                "api_url": "https://openlibrary.org/isbn/{isbn}.json",
+                "api_url": "https://restcountries.com/v3.1/alpha/{iso_code}",
                 "http_method": "GET",
                 "headers": {},
                 "test_arguments": {
-                  "isbn": "9780140328721"
+                  "country_code": "JP"
                 }
               }
             ],
             "mcp_tool_names": []
           },
           {
-            "name": "ISBNValidationAgent",
-            "system_prompt": "Validate the supplied ISBN-13 using alternating weights of 1 and 3 on the first twelve digits. The check digit is (10 minus the weighted sum modulo 10) modulo 10. Report the ISBN and whether its check digit matches.",
-            "task": "Check whether ISBN 9780140328721 has a valid ISBN-13 check digit.",
+            "name": "CountryCodeValidationAgent",
+            "system_prompt": "Check whether the given country code consists of exactly two uppercase ASCII letters. Report the code and whether it meets that format.",
+            "task": "Check the format of the country code JP.",
             "model_name": "deepseek/deepseek-v4-flash",
             "tools": [],
             "mcp_tool_names": []
@@ -45,9 +45,9 @@
         "layer_number": 2,
         "sub_agents": [
           {
-            "name": "EditionReportAgent",
-            "system_prompt": "Use the previous layer's BookEditionAgent and ISBNValidationAgent outputs. Report the title, publisher, and publication date only when the lookup provides those fields for the requested edition. If the lookup is incomplete or the edition ISBN cannot be confirmed, say what could not be verified. A valid check digit alone does not confirm edition metadata.",
-            "task": "Produce the final book edition report for ISBN 9780140328721 using the lookup and ISBN check.",
+            "name": "CountryReportAgent",
+            "system_prompt": "Use the previous layer's CountryLookupAgent and CountryCodeValidationAgent outputs. Report the country name, capital, and region from the lookup for the requested code. If the lookup failed or returned incomplete data, state which details could not be verified. Use the format check only to report whether the input is formatted correctly.",
+            "task": "Report the country name, capital, and region for JP using the lookup and country code format check.",
             "model_name": "deepseek/deepseek-v4-flash",
             "tools": [],
             "mcp_tool_names": []
