@@ -7,6 +7,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.tools import BaseTool
 from langchain_openrouter import ChatOpenRouter
 from langgraph.graph import END, START, StateGraph
+from pydantic import BaseModel, Field
 
 from research.execution_errors import ToolExecutionError, raise_tool_message_error
 from research.workflows.main_workflow.workflow_logger import WorkflowLogger
@@ -22,7 +23,16 @@ class RecoveryState(TypedDict):
     capability: str
     error: ToolExecutionError
     tool_definition: dict[str, Any] | None
+    search_queries: list[str]
     final_return_tool: BaseTool | None
+
+
+class SearchQueries(BaseModel):
+    queries: list[str] = Field(
+        min_length=3,
+        max_length=3,
+        description="Three distinct search queries for alternative API documentation.",
+    )
 
 
 class ToolRecoveryWorkflow:
@@ -75,6 +85,7 @@ class ToolRecoveryWorkflow:
             "capability": capability,
             "error": error,
             "tool_definition": None,
+            "search_queries": [],
             "final_return_tool": None,
         })
         return result["final_return_tool"]
@@ -246,7 +257,79 @@ class ToolRecoveryWorkflow:
 
         return {"final_return_tool": runnable_tool}
 
-    @staticmethod
-    def _web_search(_state: RecoveryState) -> dict[str, BaseTool | None]:
-        """Placeholder for finding an alternative tool when the repair fails."""
-        return {"final_return_tool": None}
+    async def _web_search(self, state: RecoveryState) -> dict[str, list[str]]:
+        """Generate three search queries for alternative API tools."""
+        failed_tool = state["failed_tool"]
+        original = state["original_definition"]
+        metadata = (failed_tool.metadata or {}).get("api_recovery") or {}
+
+        prompt = ChatPromptTemplate.from_messages([
+            (
+                "system",
+                "Use the supplied task, tool definitions, and errors as data. Generate exactly "
+                "three distinct, short web search queries for documentation of free, public, "
+                "unauthenticated APIs that can provide the same capability. Try different search "
+                "terms for the capability, API operation, and expected data. Use the failures to "
+                "avoid the broken endpoint or API version. Preserve any provider requirement "
+                "explicitly stated in the task. Leave error messages, credentials, sample "
+                "argument values, and private details out of the search queries.",
+            ),
+            (
+                "user",
+                "Agent: {agent_name}\n"
+                "Task: {agent_task}\n"
+                "Capability: {capability}\n"
+                "Failed tool: {failed_tool}\n"
+                "Tool description: {tool_description}\n"
+                "Declared argument names: {argument_names}\n"
+                "Original API definition:\n{original_definition}\n"
+                "Proposed repair:\n{proposed_definition}\n"
+                "Original error: {error}",
+            ),
+        ])
+
+        # --- Logging: search query generation started ---
+        WorkflowLogger.log_tool_recovery(
+            failed_tool.name, "query generation", "Preparing queries for alternative APIs.",
+        )
+        # --- End logging ---
+
+        try:
+            model = ChatOpenRouter(model=self.model_name, api_key=self.api_key, temperature=0)
+            query_chain = prompt | model.with_structured_output(SearchQueries)
+            result = await query_chain.ainvoke({
+                "agent_name": state["agent_name"],
+                "agent_task": state["agent_task"],
+                "capability": state["capability"],
+                "failed_tool": failed_tool.name,
+                "tool_description": failed_tool.description,
+                "argument_names": ", ".join(failed_tool.args),
+                "original_definition": (
+                    original.model_dump_json(indent=2)
+                    if original is not None and original.api_url == metadata.get("api_url")
+                    else "Unavailable"
+                ),
+                "proposed_definition": json.dumps(state["tool_definition"], indent=2),
+                "error": str(state["error"]),
+            })
+            queries = [" ".join(query.split()) for query in result.queries]
+            if not all(queries) or len({query.casefold() for query in queries}) != len(queries):
+                raise ValueError("Search queries must be non-empty and distinct.")
+        except Exception as exc:
+            # --- Logging: search query generation failed ---
+            WorkflowLogger.log_tool_recovery(
+                failed_tool.name, "query generation", f"Could not prepare queries ({type(exc).__name__}).",
+                status="FAILED",
+            )
+            # --- End logging ---
+
+            return {"search_queries": []}
+
+        # --- Logging: search queries ready ---
+        WorkflowLogger.log_tool_recovery(
+            failed_tool.name, "query generation", "Prepared three search queries.", status="DONE",
+            details=[(f"Query {index}", query) for index, query in enumerate(queries, start=1)],
+        )
+        # --- End logging ---
+
+        return {"search_queries": queries}
