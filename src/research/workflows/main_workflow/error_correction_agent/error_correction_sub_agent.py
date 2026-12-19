@@ -186,7 +186,7 @@ class ErrorCorrectionSubAgent:
                     tool_recovery = ToolRecoveryWorkflow(
                         api_key=self.api_key or "",
                         model_name=recovery_model,
-                        find_alternate_tools_only=True,
+                        find_alternate_tools_only=False,
                     )
                     replacement_tool = await tool_recovery.recover_tool(
                         failed_tool=failed_tool,

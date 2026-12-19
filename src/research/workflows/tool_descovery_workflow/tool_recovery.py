@@ -63,7 +63,7 @@ class ToolRecoveryWorkflow:
         api_key: str,
         model_name: str = "deepseek/deepseek-v4-flash",
         *,
-        find_alternate_tools_only: bool = True,
+        find_alternate_tools_only: bool = False,
     ) -> None:
         self.api_key = api_key
         self.model_name = model_name
