@@ -9,7 +9,7 @@ from html import unescape
 from typing import Any, TypedDict
 from urllib.parse import urlsplit
 
-from duckduckgo_search import DDGS
+from ddgs import DDGS
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.tools import BaseTool
 from langchain_openrouter import ChatOpenRouter
@@ -56,40 +56,38 @@ class DocumentedAlternative(BaseModel):
 
 
 class ToolRecoveryWorkflow:
-    """Propose an API tool repair and return the runnable tool if it passes testing."""
+    """Repair the failed tool or search for an alternative, depending on the mode."""
 
     def __init__(
         self,
         api_key: str,
         model_name: str = "deepseek/deepseek-v4-flash",
         *,
-        find_alternatives_tools: bool = True,
+        find_alternate_tools_only: bool = True,
     ) -> None:
         self.api_key = api_key
         self.model_name = model_name
 
         graph = StateGraph(RecoveryState)
-        graph.add_node("tool_repair_by_ai", self._tool_repair_by_ai)
-        graph.add_node("build_and_test_tool", self._build_and_test_tool)
-        graph.add_node("web_search", self._web_search)
-        graph.add_node("read_api_docs", self._read_api_docs)
-        graph.add_node("test_alternative_tool", self._test_alternative_tool)
-        graph.add_edge(START, "tool_repair_by_ai")
-        graph.add_edge("tool_repair_by_ai", "build_and_test_tool")
-        graph.add_conditional_edges(
-            "build_and_test_tool",
-            lambda state: (
-                "web_search" if find_alternatives_tools and state["final_return_tool"] is None else END
-            ),
-            ["web_search", END],
-        )
-        graph.add_edge("web_search", "read_api_docs")
-        graph.add_conditional_edges(
-            "read_api_docs",
-            lambda state: "test_alternative_tool" if state["alternative_definition"] is not None else END,
-            ["test_alternative_tool", END],
-        )
-        graph.add_edge("test_alternative_tool", END)
+        if find_alternate_tools_only:
+            graph.add_node("web_search", self._web_search)
+            graph.add_node("read_api_docs", self._read_api_docs)
+            graph.add_node("test_alternative_tool", self._test_alternative_tool)
+            graph.add_edge(START, "web_search")
+            graph.add_edge("web_search", "read_api_docs")
+            graph.add_conditional_edges(
+                "read_api_docs",
+                lambda state: "test_alternative_tool" if state["alternative_definition"] is not None else END,
+                ["test_alternative_tool", END],
+            )
+            graph.add_edge("test_alternative_tool", END)
+        else:
+            graph.add_node("tool_repair_by_ai", self._tool_repair_by_ai)
+            graph.add_node("build_and_test_tool", self._build_and_test_tool)
+            graph.add_edge(START, "tool_repair_by_ai")
+            graph.add_edge("tool_repair_by_ai", "build_and_test_tool")
+            graph.add_edge("build_and_test_tool", END)
+
         self.graph = graph.compile()
 
     async def recover_tool(
@@ -289,7 +287,7 @@ class ToolRecoveryWorkflow:
         return {"final_return_tool": runnable_tool}
 
     async def _web_search(self, state: RecoveryState) -> dict[str, list[str] | list[dict[str, str]]]:
-        """Generate three queries and collect up to five DuckDuckGo results per query."""
+        """Generate three queries and collect up to five Google results per query."""
         failed_tool = state["failed_tool"]
         original = state["original_definition"]
         metadata = (failed_tool.metadata or {}).get("api_recovery") or {}
@@ -368,31 +366,38 @@ class ToolRecoveryWorkflow:
 
         # --- Logging: web search started ---
         WorkflowLogger.log_tool_recovery(
-            failed_tool.name, "web search", "Searching DuckDuckGo for up to five results per query.",
+            failed_tool.name, "web search", "Searching Google for up to five results per query.",
         )
         # --- End logging ---
 
         for index, query in enumerate(queries, start=1):
             try:
-                with DDGS() as search:
-                    # The installed text() method forces Bing, so use DuckDuckGo's HTML backend directly.
-                    matches = await asyncio.to_thread(search._text_html, query, timelimit="y", max_results=5)
+                matches = await asyncio.to_thread(
+                    DDGS(timeout=8).text, query, backend="google", max_results=5,
+                )
             except Exception as exc:
-                query_summaries.append((f"Query {index}", f"Search failed ({type(exc).__name__})."))
+                query_summaries.append((f"Query {index}", f"Google search failed ({type(exc).__name__})."))
                 continue
 
-            query_results = [
-                {
+            query_results: dict[str, dict[str, str]] = {}
+            for match in matches[:5]:
+                link = match.get("href") or ""
+                try:
+                    parsed = urlsplit(link)
+                    if parsed.scheme != "https" or not parsed.hostname:
+                        continue
+                except ValueError:
+                    continue
+
+                query_results.setdefault(link, {
                     "query": query,
                     "title": match.get("title") or "",
-                    "href": match["href"],
+                    "href": link,
                     "body": match.get("body") or "",
-                }
-                for match in matches
-                if match.get("href")
-            ][:5]
-            search_results.extend(query_results)
-            query_summaries.append((f"Query {index}", f"{len(query_results)} results"))
+                })
+
+            search_results.extend(query_results.values())
+            query_summaries.append((f"Query {index}", f"{len(query_results)} usable Google results."))
 
         # --- Logging: web search results ---
         WorkflowLogger.log_tool_recovery(
