@@ -11,6 +11,7 @@ from langchain_core.tools import BaseTool
 from langchain_openrouter import ChatOpenRouter
 from pydantic import SecretStr
 from .error_classification import ErrorClassifier
+from .infrastructure_recovery import InfrastructureRecoveryAgent
 from research.execution_errors import ToolExecutionError
 from research.workflows.main_workflow.schemas import (
     ExecutableSubAgent,
@@ -61,6 +62,7 @@ class ErrorCorrectionSubAgent:
             system_prompt=system_prompt,
             name="ErrorCorrectionAgent",
         )
+        self.infrastructure_recovery_agent = InfrastructureRecoveryAgent(llm)
 
     async def start_fix(
         self,
@@ -80,6 +82,7 @@ class ErrorCorrectionSubAgent:
             api_tool_definitions = agent.get("api_tool_definitions") or {}
             agent_llm = agent.get("llm")
             agent_response_format = agent.get("response_format")
+            agent_provider_slug = agent.get("provider_slug")
         else:
             agent_name = getattr(agent, "name", "SubAgent")
             agent_task = getattr(agent, "task", "")
@@ -89,6 +92,7 @@ class ErrorCorrectionSubAgent:
             api_tool_definitions = getattr(agent, "api_tool_definitions", {}) or {}
             agent_llm = getattr(agent, "llm", None)
             agent_response_format = getattr(agent, "response_format", None)
+            agent_provider_slug = getattr(agent, "provider_slug", None)
 
         agent_model = agent_model or default_model_name
 
@@ -110,7 +114,7 @@ class ErrorCorrectionSubAgent:
         fallback_model = "deepseek/deepseek-v4-flash"
         action = {
             "model": f"Retry with fallback model {fallback_model}",
-            "infrastructure": "Retry the same agent",
+            "infrastructure": "Select an alternate OpenRouter provider",
             "tool": "Start tool recovery",
         }.get(category, "Keep the original error")
         WorkflowLogger.log_recovery_decision(
@@ -151,12 +155,56 @@ class ErrorCorrectionSubAgent:
                 )
                 return None
         elif category == "infrastructure":
-            return await run_single_agent(
-                agent=agent,
-                checkpoints=checkpoints,
-                layer_number=layer_number,
-                default_model_name=default_model_name,
-            )
+            try:
+                api_key = getattr(agent_llm, "openrouter_api_key", None) or self.api_key
+                if isinstance(api_key, SecretStr):
+                    api_key = api_key.get_secret_value()
+                if not agent_model or not api_key:
+                    return None
+
+                replacement = await self.infrastructure_recovery_agent.select_replacement(
+                    model_name=agent_model,
+                    provider_slug=agent_provider_slug,
+                    api_key=api_key,
+                    error=error,
+                    needs_tools=bool(agent_tools),
+                    needs_structured_output=agent_response_format is not None,
+                    recovery_api_key=self.api_key,
+                )
+                if replacement is None:
+                    return None
+
+                temperature = getattr(agent_llm, "temperature", None)
+                rebuilt_agent = create_single_agent(
+                    model_name=replacement.model_name,
+                    provider_name=replacement.provider_name,
+                    provider_slug=replacement.provider_slug,
+                    system_prompt=agent_system_prompt,
+                    task=agent_task,
+                    name=agent_name,
+                    tools=agent_tools,
+                    temperature=temperature,
+                    api_key=api_key,
+                    response_format=agent_response_format,
+                )
+                rebuilt_agent.api_tool_definitions.update(api_tool_definitions)
+                WorkflowLogger.log_recovery_decision(
+                    agent_name, layer_number, "Infrastructure",
+                    f"Run rebuilt agent on {replacement.provider_name} ({replacement.provider_slug})",
+                )
+                return await run_single_agent(
+                    agent=rebuilt_agent,
+                    checkpoints=checkpoints,
+                    layer_number=layer_number,
+                    default_model_name=default_model_name,
+                    raise_on_failure=True,
+                )
+            except Exception as exc:
+                logging.getLogger(__name__).warning(
+                    "Infrastructure recovery failed for %s in layer %s (%s)",
+                    agent_name, layer_number, type(exc).__name__,
+                )
+                return None
         elif category == "tool":
             if not isinstance(error, ToolExecutionError) or error.tool_name in (None, "", "unknown"):
                 WorkflowLogger.log_tool_recovery(

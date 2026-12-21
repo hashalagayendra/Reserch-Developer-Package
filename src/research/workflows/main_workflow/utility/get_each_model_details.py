@@ -12,7 +12,7 @@ def get_each_model_details(model_id: str, api_key: Optional[str] = None) -> list
         headers["Authorization"] = f"Bearer {api_key}"
         
     try:
-        response = requests.get(url, headers=headers)
+        response = requests.get(url, headers=headers, timeout=10)
         response.raise_for_status()
         data = response.json().get("data", {})
         return data.get("endpoints", [])
