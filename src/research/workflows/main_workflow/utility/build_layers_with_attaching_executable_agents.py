@@ -79,6 +79,8 @@ def build_layers_with_attaching_executable_agents(
                 system_prompt = agent_data.system_prompt
                 task = agent_data.task
                 model_name = agent_data.model_name
+                provider_name = agent_data.provider_name
+                provider_slug = agent_data.provider_slug
                 agent_tools = agent_data.tools
                 assigned_mcp_tool_names = agent_data.mcp_tool_names
             elif isinstance(agent_data, dict):
@@ -86,6 +88,8 @@ def build_layers_with_attaching_executable_agents(
                 system_prompt = agent_data.get("system_prompt", "You are a specialized sub-agent.")
                 task = agent_data.get("task", "")
                 model_name = agent_data.get("model_name") or fallback_model
+                provider_name = agent_data.get("provider_name")
+                provider_slug = agent_data.get("provider_slug")
                 agent_tools = agent_data.get("tools", [])
                 assigned_mcp_tool_names = agent_data.get("mcp_tool_names", [])
             else:
@@ -93,6 +97,8 @@ def build_layers_with_attaching_executable_agents(
                 system_prompt = getattr(agent_data, "system_prompt", "You are a specialized sub-agent.")
                 task = getattr(agent_data, "task", "")
                 model_name = getattr(agent_data, "model_name", fallback_model)
+                provider_name = getattr(agent_data, "provider_name", None)
+                provider_slug = getattr(agent_data, "provider_slug", None)
                 agent_tools = getattr(agent_data, "tools", [])
                 assigned_mcp_tool_names = getattr(agent_data, "mcp_tool_names", [])
 
@@ -123,6 +129,8 @@ def build_layers_with_attaching_executable_agents(
                 api_key=api_key,
                 response_format=agent_response_format,
                 assigned_mcp_tools=assigned_mcp_tools,
+                provider_name=provider_name,
+                provider_slug=provider_slug,
             )
             layer_executable_sub_agents.append(built_agent)
 

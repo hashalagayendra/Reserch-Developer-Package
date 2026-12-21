@@ -143,10 +143,11 @@ class MainWorkFlow:
             '- Once tools are discovered, assign ONLY the specific discovered APIToolDefinition'
             ' objects to the sub-agents that need them.\n\n'
             "SUB-AGENT SPECIFICATIONS:\n"
-            '- For each sub-agent, specify its name, system_prompt, task, model_name, tools, '
-            'and mcp_tool_names.\n'
-            '- CRITICAL REQUIREMENT 1: You MUST strictly set the model_name field to '
-            "'deepseek/deepseek-v4-flash' for every sub-agent.\n"
+            '- For each sub-agent, specify its name, system_prompt, task, model_name, '
+            'provider_name, provider_slug, tools, and mcp_tool_names.\n'
+            "- CRITICAL REQUIREMENT 1: For every sub-agent, set model_name to "
+            "'deepseek/deepseek-v4-flash', provider_name to 'DeepInfra', and provider_slug to "
+            "'deepinfra'.\n"
             "- CRITICAL REQUIREMENT 2: In each sub-agent's 'tools' field, assign ONLY matching "
             'APIToolDefinition objects from discovered tools. If a sub-agent does not need any '
             "tools, set its 'tools' field to an empty list [].\n"
@@ -174,8 +175,8 @@ class MainWorkFlow:
 
         return prompt
 
-    async def _plan_task(self, task: str) -> Any:
-        """Load the fixed layer configuration and record it in planning history."""
+    async def _plan_task(self, task: str) -> Dict[str, Any]:
+        """Load the fixed layer plan and record it in planning history."""
         WorkflowLogger.log_orchestrator_start(task)
         user_message = f"User Task: {task}"
         self.main_orchestrator_memory_store.append({
@@ -183,16 +184,14 @@ class MainWorkFlow:
             "content": user_message,
         })
 
+        # Use this call when switching back to live planning.
         # orchestrator_result = await self.orchestrator_agent.ainvoke({
         #     "messages": [("user", user_message)]
         # })
-        
-        # ----------------------------------------------
         plan_path = Path(__file__).with_name("hardcoded_orchestrator_result.json")
         with plan_path.open(encoding="utf-8") as plan_file:
             orchestrator_result = json.load(plan_file)
-            
-            # ----------------------------------------
+
         plan = await self._extract_plan(orchestrator_result)
         WorkflowLogger.log_orchestrator_result(
             task=task,
@@ -201,24 +200,17 @@ class MainWorkFlow:
         )
         self.main_orchestrator_memory_store.append({
             "role": "assistant",
-            "content": (
-                json.dumps(plan, ensure_ascii=False)
-                if isinstance(plan, dict) else str(plan)
-            ),
+            "content": json.dumps(plan, ensure_ascii=False),
         })
         return plan
 
-    async def _extract_plan(self, orchestrator_result: Dict[str, Any]) -> Any:
+    async def _extract_plan(self, orchestrator_result: Dict[str, Any]) -> Dict[str, Any]:
         """Read the structured plan, falling back to parsing the planner messages."""
         structured_response = orchestrator_result.get("structured_response")
-        if isinstance(structured_response, OrchestratorOutput):
-            return structured_response.model_dump()
-        if isinstance(structured_response, dict):
-            return structured_response
-
-        structured_agent = self.mainAgent.with_structured_output(OrchestratorOutput)
-        raw_plan = await structured_agent.ainvoke(orchestrator_result.get("messages", []))
-        return raw_plan.model_dump() if hasattr(raw_plan, "model_dump") else raw_plan
+        if structured_response is None:
+            structured_agent = self.mainAgent.with_structured_output(OrchestratorOutput)
+            structured_response = await structured_agent.ainvoke(orchestrator_result.get("messages", []))
+        return OrchestratorOutput.model_validate(structured_response).model_dump()
 
     def _build_executable_layers(self, plan: Any) -> ExecutableLayers:
         """Turn the planned layers and tool assignments into executable agents."""

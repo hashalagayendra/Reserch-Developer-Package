@@ -1,4 +1,4 @@
-from typing import List, Dict, Any, Union, Optional
+from typing import List, Dict, Any, Literal, Union, Optional
 from pydantic import BaseModel, Field, ConfigDict
 from research.workflows.tool_descovery_workflow.tool_discovery import APIToolDefinition
 
@@ -8,7 +8,9 @@ class NonExecutableSubAgentConfig(BaseModel):
     name: str = Field(description="Name of the sub-agent")
     system_prompt: str = Field(description="System prompt defining the role, instructions, and persona of this sub-agent")
     task: str = Field(description="The specific sub-task assigned to this agent")
-    model_name: str = Field(description="The LLM model name to use for this sub-agent. Must strictly be 'deepseek/deepseek-v4-flash'")
+    model_name: Literal["deepseek/deepseek-v4-flash"] = Field(description="The OpenRouter model ID for this sub-agent")
+    provider_name: Literal["DeepInfra"] = Field(description="The display name of the OpenRouter inference provider")
+    provider_slug: Literal["deepinfra"] = Field(description="The OpenRouter provider slug used for request routing")
     tools: List[APIToolDefinition] = Field(
         default_factory=list,
         description="List of specific API tools (APIToolDefinition) assigned to this sub-agent to accomplish its task"
@@ -36,6 +38,8 @@ class ExecutableSubAgent(BaseModel):
     system_prompt: str = Field(description="System prompt defining the persona and instructions")
     task: str = Field(description="The specific task assigned to this agent")
     model_name: str = Field(description="The LLM model name used for this sub-agent")
+    provider_name: Optional[str] = Field(default=None, description="Selected OpenRouter provider display name")
+    provider_slug: Optional[str] = Field(default=None, description="Selected OpenRouter provider routing slug")
     llm: Optional[Any] = Field(default=None, description="Initialized LLM model instance (e.g. ChatOpenRouter)")
     tools: Optional[List[Any]] = Field(default_factory=list, description="List of tools bound to this agent")
     api_tool_definitions: Dict[str, APIToolDefinition] = Field(

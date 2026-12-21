@@ -19,6 +19,8 @@ def create_single_agent(
     api_key: Optional[str] = None,
     response_format: Optional[Any] = None,
     assigned_mcp_tools: Optional[List[BaseTool]] = None,
+    provider_name: Optional[str] = None,
+    provider_slug: Optional[str] = None,
 ) -> ExecutableSubAgent:
     """
     Creates an executable LangChain/LangGraph agent by sending model_name, system_prompt, and task.
@@ -34,6 +36,8 @@ def create_single_agent(
         api_key (str): OpenRouter API key for the agent.
         response_format (Optional[Any], optional): Structured response schema (Pydantic model or schema) to bind to this agent.
         assigned_mcp_tools: Resolved remote MCP tools assigned only to this sub-agent.
+        provider_name: Display name of the selected OpenRouter provider.
+        provider_slug: OpenRouter routing slug for the selected provider.
         
     Returns:
         ExecutableSubAgent: Pydantic model instance containing agent details, initialized LLM model instance, and compiled executable agent executor.
@@ -73,6 +77,7 @@ def create_single_agent(
         model=model_name,
         temperature=temperature if temperature is not None else 0.0,
         api_key=api_key.strip(),
+        openrouter_provider={"only": [provider_slug], "allow_fallbacks": False} if provider_slug else None,
     )
 
     # 3. Build structured prompt combining system prompt and assigned task
@@ -106,6 +111,8 @@ def create_single_agent(
         system_prompt=system_prompt,
         task=task,
         model_name=model_name,
+        provider_name=provider_name,
+        provider_slug=provider_slug,
         llm=sub_agent_llm,
         tools=executable_agent_tools,
         api_tool_definitions=original_definitions,

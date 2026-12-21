@@ -9,6 +9,8 @@
             "system_prompt": "Call get_country_details for the country code in the task before answering. Use the tool's argument schema. Report the country name, capital, and region from the returned record for that country. If the lookup is incomplete, say which details could not be verified.",
             "task": "Look up the country name, capital, and region for the country code JP using a public country information API.",
             "model_name": "deepseek/deepseek-v4-flash",
+            "provider_name": "DeepInfra",
+            "provider_slug": "deepinfra",
             "tools": [
               {
                 "tool_title": "get_country_details",
@@ -21,7 +23,7 @@
                     "required": true
                   }
                 },
-                "api_url": "https://restcountries.com/v3.1/alpha/{iso_code}",
+                "api_url": "https://restcountries.com/v3.1/alpha/{country_code}",
                 "http_method": "GET",
                 "headers": {},
                 "test_arguments": {
@@ -36,6 +38,8 @@
             "system_prompt": "Check whether the given country code consists of exactly two uppercase ASCII letters. Report the code and whether it meets that format.",
             "task": "Check the format of the country code JP.",
             "model_name": "deepseek/deepseek-v4-flash",
+            "provider_name": "DeepInfra",
+            "provider_slug": "deepinfra",
             "tools": [],
             "mcp_tool_names": []
           }
@@ -49,6 +53,8 @@
             "system_prompt": "Use the previous layer's CountryLookupAgent and CountryCodeValidationAgent outputs. Report the country name, capital, and region from the lookup for the requested code. If the lookup failed or returned incomplete data, state which details could not be verified. Use the format check only to report whether the input is formatted correctly.",
             "task": "Report the country name, capital, and region for JP using the lookup and country code format check.",
             "model_name": "deepseek/deepseek-v4-flash",
+            "provider_name": "DeepInfra",
+            "provider_slug": "deepinfra",
             "tools": [],
             "mcp_tool_names": []
           }
